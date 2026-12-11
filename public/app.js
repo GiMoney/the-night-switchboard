@@ -8,6 +8,8 @@ const state = {
   // WebRTC Twilio Voice JS SDK state
   twilioDevice: null,
   activeWebRtcCall: null,
+  previewAudio: null,
+  previewingExt: null,
   // Local Conversation Relay Protocol Simulator state
   simWs: null,
   simSessionId: null,
@@ -343,8 +345,9 @@ function renderExtensions() {
             ? `${ch.ttsLanguage}/${ch.secondaryLanguage}`
             : ch.ttsLanguage;
 
+      const isPreviewing = state.previewingExt === ch.extension;
       return `
-        <div class="ext-card ${isActive ? "active" : ""}" data-patch-ext="${ch.extension}" title="Click to dial extension ${ch.extension}">
+        <div class="ext-card ${isActive ? "active" : ""}" data-patch-ext="${ch.extension}" title="Click to call or patch directly into Ext ${ch.extension}">
           <div class="lamp"></div>
           <div>
             <div class="ext-title">
@@ -352,6 +355,14 @@ function renderExtensions() {
               <span>— ${escapeHtml(ch.name)}</span>
             </div>
             <div class="ext-role">${escapeHtml(ch.role)}</div>
+            <div class="ext-voice-row">
+              <span class="ext-voice-label">${escapeHtml(ch.voiceLabel || "ElevenLabs v4")}</span>
+              ${
+                ch.previewUrl
+                  ? `<button type="button" class="btn-preview-voice ${isPreviewing ? "playing" : ""}" data-preview-ext="${ch.extension}" title="Hear ${escapeHtml(ch.name)}'s real ElevenLabs v4 voice sample">${isPreviewing ? "■ Stop" : "▶ Voice"}</button>`
+                  : ""
+              }
+            </div>
             <div class="nerve-bar" title="Nervousness: ${mem.nervousness}/100">
               <div class="nerve-fill" style="width:${Math.min(100, mem.nervousness)}%"></div>
             </div>
@@ -499,15 +510,43 @@ function renderTelemetry() {
     .join("");
 }
 
+// --- Studio ElevenLabs Voice Audition ---
+function stopVoicePreview() {
+  if (state.previewAudio) {
+    state.previewAudio.pause();
+    state.previewAudio = null;
+  }
+  state.previewingExt = null;
+  renderExtensions();
+}
+
+function toggleVoicePreview(ext) {
+  if (state.previewingExt === ext) {
+    stopVoicePreview();
+    return;
+  }
+  stopVoicePreview();
+  const ch = state.bootstrap?.characters?.find((c) => c.extension === ext);
+  if (!ch?.previewUrl) return;
+  const audio = new Audio(ch.previewUrl);
+  state.previewAudio = audio;
+  state.previewingExt = ext;
+  renderExtensions();
+  audio.onended = () => stopVoicePreview();
+  audio.onerror = () => stopVoicePreview();
+  audio.play().catch(() => stopVoicePreview());
+}
+
 // --- Twilio Voice JS SDK WebRTC Calling ---
-async function startWebRtcCall() {
+async function startWebRtcCall(startingExtension = "0") {
   try {
+    stopVoicePreview();
     if (state.simWs) {
       state.simWs.close();
       state.simWs = null;
     }
     el.btnWebRtcCall.disabled = true;
-    el.webrtcStatus.textContent = "Requesting Twilio Access Token…";
+    el.webrtcStatus.textContent = "Connecting live Twilio ElevenLabs v4 voice call…";
     const tokenRes = await fetch("/api/voice-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -538,12 +577,13 @@ async function startWebRtcCall() {
       params: {
         callerKey: data.identity,
         entryMode: "webrtc",
+        startingExtension: String(startingExtension || "0"),
       },
     });
     state.activeWebRtcCall = call;
 
     call.on("accept", () => {
-      el.webrtcStatus.textContent = "LIVE CALL CONNECTED via Twilio WebRTC → Conversation Relay!";
+      el.webrtcStatus.textContent = "LIVE CALL CONNECTED — Twilio WebRTC + ElevenLabs v4 Character Cast!";
       el.btnWebRtcHangup.disabled = false;
     });
 
@@ -700,6 +740,18 @@ function sendDtmfDigits(digits) {
     state.activeWebRtcCall.sendDigits(digits);
     return;
   }
+  // If real Twilio WebRTC is configured and user hasn't explicitly opened the
+  // local simulator, connect the REAL Twilio ElevenLabs v4 voice call directly
+  // (never silently fall back to robotic browser speechSynthesis!).
+  if (
+    state.bootstrap?.twilio?.webrtcConfigured &&
+    (!state.simWs || state.simWs.readyState !== WebSocket.OPEN)
+  ) {
+    const validExts = ["0", "204", "312", "409", "501"];
+    const startExt = validExts.includes(digits) ? digits : "0";
+    void startWebRtcCall(startExt);
+    return;
+  }
   if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) {
     state.simPendingActions.push(() => sendDtmfDigits(digits));
     if (!state.simWs || state.simWs.readyState === WebSocket.CLOSED) {
@@ -819,8 +871,16 @@ function wireHandlers() {
   el.btnWebRtcCall.addEventListener("click", () => void startWebRtcCall());
   el.btnWebRtcHangup.addEventListener("click", hangupWebRtcCall);
 
-  // Clicking an extension card dials that extension via DTMF on the active call/simulator!
+  // Clicking a ▶ Voice button previews the character's ElevenLabs studio voice;
+  // clicking anywhere else on the card connects/patches to that extension.
   el.extensionList.addEventListener("click", (evt) => {
+    const previewBtn = evt.target.closest("[data-preview-ext]");
+    if (previewBtn) {
+      evt.stopPropagation();
+      const pExt = previewBtn.getAttribute("data-preview-ext");
+      if (pExt) toggleVoicePreview(pExt);
+      return;
+    }
     const card = evt.target.closest("[data-patch-ext]");
     if (!card) return;
     const ext = card.getAttribute("data-patch-ext");

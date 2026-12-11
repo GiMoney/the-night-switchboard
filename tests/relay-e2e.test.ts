@@ -117,7 +117,7 @@ test("Full Conversation Relay WebSocket E2E: setup, tool calling, DTMF voice swi
       "initial Mabel greeting",
     );
     assert.equal(greetingFrame.type, "text");
-    assert.match(greetingFrame.token, /Mabel speaking/);
+    assert.match(greetingFrame.token, /Mabel here/);
 
     // 3. Ask Mabel for the switchboard log -> streams tokens & unlocks clues
     collector.clear();
@@ -264,8 +264,11 @@ test("Full Conversation Relay WebSocket E2E: setup, tool calling, DTMF voice swi
       ws2.send(JSON.stringify({ type: "dtmf", digit }));
     }
     await collector2.waitFor(
-      (f) => f.type === "config" && f.session?.ttsLanguage === "en-AU",
-      "Sgt. Hale en-AU voice switch",
+      (f) =>
+        f.type === "config" &&
+        f.session?.ttsLanguage === "en-US" &&
+        JSON.stringify(f.language).includes("HIGUfNOdjuWQwwapnTRW"),
+      "Sgt. Hale Chuck Miller en-US voice switch",
     );
     await collector2.waitFor((f) => f.type === "text" && f.last === true, "Sgt. Hale greeting");
 
@@ -343,7 +346,7 @@ test("Voice-requested patch_extension preserves chronological transcript order a
     // Welcome greeting should be recorded on initial setup even for real WebRTC/PSTN calls.
     const initialState = store.getCase(callerKey)!;
     assert.equal(initialState.transcript.length, 1);
-    assert.match(initialState.transcript[0].content, /Mabel speaking/);
+    assert.match(initialState.transcript[0].content, /Mabel here/);
 
     // While Twilio reports agentSpeaking="on", silence watchdog must NOT fire.
     ws.send(JSON.stringify({ type: "info", name: "agentSpeaking", value: "on" }));
@@ -364,7 +367,7 @@ test("Voice-requested patch_extension preserves chronological transcript order a
       }),
     );
     await collector.waitFor(
-      (f) => f.type === "text" && f.last === true && /Sergeant Hale/i.test(f.token),
+      (f) => f.type === "text" && f.last === true && /Hale here/i.test(f.token),
       "Sgt Hale greeting after voice patch",
     );
     await new Promise((r) => setTimeout(r, 40));
@@ -374,7 +377,7 @@ test("Voice-requested patch_extension preserves chronological transcript order a
       (t) => t.role === "assistant" && t.extension === "0" && /501/.test(t.content),
     );
     const haleGreetingIdx = turns.findIndex(
-      (t) => t.role === "assistant" && t.extension === "501" && /Sergeant Hale/.test(t.content),
+      (t) => t.role === "assistant" && t.extension === "501" && /Hale here/.test(t.content),
     );
     assert.ok(mabelPatchIdx >= 0, "Expected Mabel transition turn in transcript");
     assert.ok(haleGreetingIdx > mabelPatchIdx, "Expected Sgt. Hale greeting AFTER Mabel transition");

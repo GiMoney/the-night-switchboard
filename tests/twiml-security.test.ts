@@ -38,10 +38,9 @@ test("buildConversationRelayTwiml emits 2026 GA attributes, 4 pre-declared langu
     assert.match(xml, /welcome-back|welcome back/i);
     assert.match(xml, /1 clue pinned/);
 
-    // All 4 languages pre-declared so dynamic config switching never hits error 64106.
+    // All 3 character languages pre-declared so dynamic config switching never hits error 64106.
     assert.match(xml, /<Language[^>]+code="en-US"/);
     assert.match(xml, /<Language[^>]+code="en-GB"/);
-    assert.match(xml, /<Language[^>]+code="en-AU"/);
     assert.match(xml, /<Language[^>]+code="fr-FR"/);
     assert.match(xml, /<Parameter name="callerKey" value="\+14155550199"/);
   } finally {

@@ -241,6 +241,44 @@ h3 {
   color: var(--text-muted);
 }
 
+.ext-voice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+}
+
+.ext-voice-label {
+  font-size: 0.67rem;
+  font-family: var(--font-mono);
+  color: var(--brass);
+  opacity: 0.9;
+}
+
+.btn-preview-voice {
+  background: rgba(217, 167, 74, 0.14);
+  border: 1px solid var(--brass-dim);
+  border-radius: 999px;
+  color: var(--amber-glow);
+  font-size: 0.65rem;
+  font-family: var(--font-mono);
+  padding: 0.12rem 0.42rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-preview-voice:hover {
+  background: rgba(217, 167, 74, 0.28);
+  border-color: var(--amber-glow);
+}
+
+.btn-preview-voice.playing {
+  background: rgba(62, 201, 130, 0.22);
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
 .ext-meta {
   text-align: right;
   font-family: var(--font-mono);

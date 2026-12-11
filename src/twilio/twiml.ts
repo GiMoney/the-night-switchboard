@@ -97,7 +97,13 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
   relay.language({
     code: "en-US",
     ttsProvider: config.voices.provider,
-    voice: config.voices.byExtension["0"],
+    voice:
+      startingExtension === "0" ||
+      startingExtension === "204" ||
+      startingExtension === "312" ||
+      startingExtension === "501"
+        ? config.voices.byExtension[startingExtension]
+        : config.voices.byExtension["0"],
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });
@@ -105,13 +111,6 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     code: "en-GB",
     ttsProvider: config.voices.provider,
     voice: config.voices.byExtension["409"],
-    transcriptionProvider: "Deepgram",
-    speechModel: "nova-3-general",
-  });
-  relay.language({
-    code: "en-AU",
-    ttsProvider: config.voices.provider,
-    voice: config.voices.byExtension["501"],
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });

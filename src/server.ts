@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import { WebSocketServer } from "ws";
 import { buildPatchRingWav, buildSwitchClickWav } from "./audio/synthWav.js";
-import type { AppConfig } from "./config.js";
+import { VOICE_CAST_METADATA, type AppConfig } from "./config.js";
 import { SwitchboardEventBus } from "./events/eventBus.js";
 import type { LlmAdapter } from "./llm/types.js";
 import type { SwitchboardStore } from "./storage/store.js";
@@ -274,6 +274,9 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
         ttsLanguage: c.ttsLanguage,
         secondaryLanguage: c.secondaryLanguage ?? null,
         voiceId: config.voices.byExtension[c.extension],
+        voiceLabel: VOICE_CAST_METADATA[c.extension].voiceLabel,
+        voiceVibe: VOICE_CAST_METADATA[c.extension].vibe,
+        previewUrl: VOICE_CAST_METADATA[c.extension].previewUrl,
       })),
       cluesCatalog: Object.values(CLUES),
       switchboardLogPreviewCount: SWITCHBOARD_LOG.length,

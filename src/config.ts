@@ -42,21 +42,64 @@ export interface AppConfig {
   enableSmsDossier: boolean;
 }
 
+export interface VoiceCastMetadata {
+  voiceLabel: string;
+  vibe: string;
+  previewUrl: string;
+}
+
 /**
- * Verified ElevenLabs voice IDs from Twilio's Conversation Relay voice configuration docs:
- * https://www.twilio.com/docs/voice/conversationrelay/voice-configuration
- * Suffix `-v4-0.35_0.8` selects ElevenLabs v4 (~100ms median latency + inline audio tags
- * like [whispering], [gasp], [sighs]) with expressive stability=0.35, similarity=0.8.
+ * Curated AAA video-game character voices from Twilio's official Conversation Relay
+ * ElevenLabs Voice Library (all `isHighQuality: true`, verified in Twilio's `elevenlabs`
+ * catalog with studio preview MP3s).
+ *
+ * ElevenLabs v4 format: `VOICE_ID-v4-STABILITY_SIMILARITY`
+ * Stability 0.45–0.52 + Similarity 0.85 keeps vocal delivery rich, human, and emotionally
+ * responsive to inline audio tags ([whispering], [sighs], [chuckles], [gasp], [clears throat])
+ * without the pitch instability seen below 0.40.
  */
 const DEFAULT_ELEVENLABS_VOICES: Record<ExtensionId, string> = {
-  "0": "21m00Tcm4TlvDq8ikWAM-v4-0.4_0.8", // Mabel — warm, brisk 1947 switchboard operator (en-US)
-  "204": "UgBBYS2sOqTuMpoF3BR0-v4-0.35_0.8", // Eddie Vance — tense indebted nephew (en-US)
-  "312": "a5n9pJUnAhX4fn7lx3uo-v4-0.35_0.8", // Clara Moreau — Parisian lounge singer (en-US / fr-FR)
-  "409": "Fahco4VZzobUeiPqni1S-v4-0.45_0.8", // Dr. Julian Croft — suave British hotel physician (en-GB)
-  "501": "9Ft9sm9dzvprPILZmLJl-v4-0.45_0.8", // Sgt. Roy Hale — gravelly crime-scene detective (en-AU)
+  "0": "dmWfLQZJq7wNPv9WmtiM-v4-0.5_0.85", // Emma — Wry, Gritty Hero (1947 sharp-tongued warm operator)
+  "204": "vBKc2FfBKJfcZNyEt1n6-v4-0.45_0.85", // Finn — Lively, natural young American male (indebted nephew)
+  "312": "O31r762Gb3WFygrEOGh0-v4-0.48_0.85", // Victoire — Young, captivating Parisian female (en-US + fr-FR)
+  "409": "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", // Edward — Deep, dark, seductive British villain (Dr. Croft)
+  "501": "HIGUfNOdjuWQwwapnTRW-v4-0.52_0.85", // Chuck Miller — Deep, raspy, weathered American gravel (Sgt. Hale)
 };
 
-const DEFAULT_ELEVENLABS_CLARA_FR = "a5n9pJUnAhX4fn7lx3uo-v4-0.35_0.8";
+const DEFAULT_ELEVENLABS_CLARA_FR = "O31r762Gb3WFygrEOGh0-v4-0.48_0.85";
+
+export const VOICE_CAST_METADATA: Record<ExtensionId, VoiceCastMetadata> = {
+  "0": {
+    voiceLabel: "Emma · Wry & Warm (US)",
+    vibe: "Dry humor, grounded warmth, quick 1940s switchboard cadence",
+    previewUrl:
+      "https://storage.googleapis.com/eleven-public-prod/database/workspace/f97cd766753c4b298a5d1e90b97f31ce/voices/dmWfLQZJq7wNPv9WmtiM/P7mHhOpkUDHNgzd8RgzE.mp3",
+  },
+  "204": {
+    voiceLabel: "Finn · Young & Natural (US)",
+    vibe: "Fast-talking, edgy young American guy under pressure",
+    previewUrl:
+      "https://storage.googleapis.com/eleven-public-prod/database/workspace/1da06ea679a54975ad96a2221fe6530d/voices/vBKc2FfBKJfcZNyEt1n6/o4o4mqfdaIsxzmOipiS9.mp3",
+  },
+  "312": {
+    voiceLabel: "Victoire · Parisian Female (EN/FR)",
+    vibe: "Velvety, captivating young Parisian singer — native French & English",
+    previewUrl:
+      "https://storage.googleapis.com/eleven-public-prod/database/user/UMAtc72ZCsR2xF9pysvKgXPfjYE3/voices/O31r762Gb3WFygrEOGh0/x79aDNW4Q3qgJKq1svTL.mp3",
+  },
+  "409": {
+    voiceLabel: "Edward · Dark British Villain (UK)",
+    vibe: "Deep, velvety, aristocratic British composure with sinister edge",
+    previewUrl:
+      "https://storage.googleapis.com/eleven-public-prod/database/user/5pJrHdqy3wdQOM1KGVsiuf2OJQ12/voices/goT3UYdM9bhm0n2lmKQx/8e1e53b7-9320-4bab-acf2-86d7e77d1b8b.mp3",
+  },
+  "501": {
+    voiceLabel: "Chuck · Gravelly Noir Detective (US)",
+    vibe: "Deep, raspy, weathered American grit — classic homicide sergeant",
+    previewUrl:
+      "https://storage.googleapis.com/eleven-public-prod/database/user/QLeoIFNQuWZCsHPkmGfqE1ZH3NA2/voices/HIGUfNOdjuWQwwapnTRW/KmCIshV3FvIyhIDQPsUp.mp3",
+  },
+};
 
 /** Verified Google TTS voice fallback preset if TTS_PROVIDER=Google. */
 const DEFAULT_GOOGLE_VOICES: Record<ExtensionId, string> = {
@@ -64,7 +107,7 @@ const DEFAULT_GOOGLE_VOICES: Record<ExtensionId, string> = {
   "204": "en-US-Journey-D",
   "312": "fr-FR-Chirp3-HD-Aoede",
   "409": "en-GB-Chirp3-HD-Charon",
-  "501": "en-AU-Chirp3-HD-Fenrir",
+  "501": "en-US-Chirp3-HD-Fenrir",
 };
 
 const DEFAULT_GOOGLE_CLARA_FR = "fr-FR-Chirp3-HD-Aoede";
