@@ -54,10 +54,10 @@ export class OpenAiLlmAdapter implements LlmAdapter {
     );
   }
 
-  private getGroqFallbackModel(currentModel: string): string | null {
-    if (this.providerName !== "groq") return null;
-    if (currentModel !== "openai/gpt-oss-20b") return "openai/gpt-oss-20b";
-    return "qwen/qwen3.8-27b";
+  private getGroqCandidateModels(): string[] {
+    if (this.providerName !== "groq") return [this.modelName];
+    const pool = [this.modelName, "openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"];
+    return [...new Set(pool)];
   }
 
   async streamReply(request: StreamReplyRequest): Promise<StreamReplyResponse> {
@@ -103,15 +103,20 @@ export class OpenAiLlmAdapter implements LlmAdapter {
       let roundText = "";
 
       try {
-        let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>;
-        try {
-          stream = await this.createStream(this.modelName, messages, tools, request.signal);
-        } catch (err) {
-          const status = (err as { status?: number })?.status;
-          const fallbackModel = status === 429 ? this.getGroqFallbackModel(this.modelName) : null;
-          if (!fallbackModel || request.signal.aborted) throw err;
-          stream = await this.createStream(fallbackModel, messages, tools, request.signal);
+        let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk> | null = null;
+        const candidates = this.getGroqCandidateModels();
+        let lastErr: unknown = null;
+        for (const candidate of candidates) {
+          try {
+            stream = await this.createStream(candidate, messages, tools, request.signal);
+            break;
+          } catch (err) {
+            lastErr = err;
+            const status = (err as { status?: number })?.status;
+            if (status !== 429 || request.signal.aborted) throw err;
+          }
         }
+        if (!stream) throw lastErr ?? new Error("All Groq candidate models rate-limited.");
 
         for await (const chunk of stream) {
           if (request.signal.aborted) {

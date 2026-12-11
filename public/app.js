@@ -12,7 +12,11 @@ const state = {
   simWs: null,
   simSessionId: null,
   simCurrentBuffer: "",
+  simStreamingText: "",
   simTurnStartedAt: 0,
+  simPendingActions: [],
+  micRecognition: null,
+  micListening: false,
 };
 
 const el = {
@@ -20,6 +24,10 @@ const el = {
   pillLlm: document.getElementById("pill-llm"),
   pillTts: document.getElementById("pill-tts"),
   pillSse: document.getElementById("pill-sse"),
+  readyLlm: document.getElementById("ready-llm"),
+  readyTwilio: document.getElementById("ready-twilio"),
+  readyHttps: document.getElementById("ready-https"),
+  readyHint: document.getElementById("ready-hint"),
   callerSelect: document.getElementById("caller-select"),
   btnResetCase: document.getElementById("btn-reset-case"),
   activeLineBadge: document.getElementById("active-line-badge"),
@@ -44,6 +52,7 @@ const el = {
   simStatus: document.getElementById("sim-status"),
   simulatorBox: document.getElementById("simulator-box"),
   btnSimConnect: document.getElementById("btn-sim-connect"),
+  btnSimMic: document.getElementById("btn-sim-mic"),
   btnSimInterrupt: document.getElementById("btn-sim-interrupt"),
   btnSimReconnect: document.getElementById("btn-sim-reconnect"),
   simSpeakAudio: document.getElementById("sim-speak-audio"),
@@ -76,11 +85,81 @@ function formatTime(iso) {
   }
 }
 
+function formatSpokenHtml(text) {
+  return escapeHtml(text).replace(
+    /\[([a-zA-Z ,'-]{2,30})\]/g,
+    '<em class="stage-cue">($1)</em>',
+  );
+}
+
+const CHARACTER_TTS_PROFILES = {
+  "0": { lang: "en-US", rate: 1.06, pitch: 1.12, voiceHints: ["Samantha", "Zira", "Google US English", "Female"] },
+  "204": { lang: "en-US", rate: 1.12, pitch: 0.96, voiceHints: ["Alex", "Fred", "Aaron", "Male"] },
+  "312": { lang: "en-US", rate: 0.96, pitch: 1.15, voiceHints: ["Amelie", "Thomas", "Audrey", "French", "Samantha"] },
+  "312:fr-FR": { lang: "fr-FR", rate: 0.98, pitch: 1.12, voiceHints: ["Amelie", "Thomas", "Google français", "fr-FR", "fr"] },
+  "409": { lang: "en-GB", rate: 0.94, pitch: 0.86, voiceHints: ["Daniel", "Arthur", "Google UK English Male", "en-GB"] },
+  "501": { lang: "en-AU", rate: 0.97, pitch: 0.82, voiceHints: ["Gordon", "Lee", "Karen", "en-AU"] },
+};
+
+function speakCharacterText(rawText) {
+  if (!el.simSpeakAudio?.checked || !window.speechSynthesis) return;
+  const spoken = String(rawText || "").replace(/\[[^\]]+\]\s*/g, "").trim();
+  if (!spoken) return;
+
+  const ext = state.currentCase?.activeExtension || "0";
+  const lang = state.currentCase?.activeLanguage || "en-US";
+  const profileKey = ext === "312" && lang === "fr-FR" ? "312:fr-FR" : ext;
+  const profile = CHARACTER_TTS_PROFILES[profileKey] || CHARACTER_TTS_PROFILES["0"];
+
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(spoken);
+  utter.lang = profile.lang;
+  utter.rate = profile.rate;
+  utter.pitch = profile.pitch;
+
+  const voices = window.speechSynthesis.getVoices();
+  if (voices.length > 0) {
+    const match =
+      voices.find((v) =>
+        profile.voiceHints.some((h) => v.name.toLowerCase().includes(h.toLowerCase())),
+      ) || voices.find((v) => v.lang.toLowerCase().startsWith(profile.lang.toLowerCase().slice(0, 5)))
+        || voices.find((v) => v.lang.toLowerCase().startsWith(profile.lang.toLowerCase().slice(0, 2)));
+    if (match) utter.voice = match;
+  }
+  window.speechSynthesis.speak(utter);
+}
+
+function updateReadinessBar(b) {
+  if (!el.readyLlm) return;
+
+  const liveLlm = b.llm.provider !== "mock";
+  el.readyLlm.textContent = liveLlm ? `✓ LLM: ${b.llm.provider}` : "⚠ LLM: Mock (no key)";
+  el.readyLlm.className = `readiness-item ${liveLlm ? "ok" : "warn"}`;
+
+  const twilioReady = b.twilio.pstnConfigured || b.twilio.webrtcConfigured;
+  el.readyTwilio.textContent = b.twilio.pstnConfigured
+    ? `✓ Twilio Line: ${b.twilio.phoneNumber}`
+    : b.twilio.webrtcConfigured
+      ? "✓ Twilio WebRTC Ready"
+      : "✗ Twilio Not Connected Yet";
+  el.readyTwilio.className = `readiness-item ${twilioReady ? "ok" : "warn"}`;
+
+  el.readyHttps.textContent = b.isPublicHttps
+    ? `✓ Public HTTPS: ${b.publicBaseUrl}`
+    : "✗ Localhost Only (needs Render or tunnel for Twilio)";
+  el.readyHttps.className = `readiness-item ${b.isPublicHttps ? "ok" : "warn"}`;
+
+  el.readyHint.textContent = twilioReady && b.isPublicHttps
+    ? "Live Twilio Conversation Relay ready for hackathon judging & demo video!"
+    : "Local voice preview works right now via Simulator + 🎤 Talk. Connect Twilio + Render HTTPS for real phone calls.";
+}
+
 async function init() {
   const res = await fetch("/api/bootstrap");
   state.bootstrap = await res.json();
 
   const b = state.bootstrap;
+  updateReadinessBar(b);
   el.pillPhone.textContent = b.twilio.phoneNumber
     ? `Dial: ${b.twilio.phoneNumber}`
     : "Dial: WebRTC / Simulator";
@@ -96,18 +175,23 @@ async function init() {
       "Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER in .env to place real outbound calls.";
   }
 
-  if (b.twilio.webrtcConfigured && window.Twilio?.Device) {
+  if (b.twilio.webrtcConfigured) {
     el.webrtcStatus.textContent =
       "Ready — click Pick Up WebRTC Receiver to speak live via Twilio Voice JS SDK + Conversation Relay.";
   } else {
     el.btnWebRtcCall.disabled = true;
     el.webrtcStatus.textContent =
-      "Add TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_TWIML_APP_SID to enable browser WebRTC calling—or use the Protocol Simulator on the right for $0.";
+      "Add TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_TWIML_APP_SID to enable real Twilio WebRTC calling—or click Start Simulator Call + 🎤 Talk on the right to preview locally.";
   }
 
   if (!b.allowLocalSimulator) {
     el.simulatorBox.classList.add("hidden");
     el.simStatus.textContent = "SIM: DISABLED";
+  }
+
+  // Prime browser voices list early on macOS/Chrome
+  if (window.speechSynthesis) {
+    window.speechSynthesis.getVoices();
   }
 
   populateCallerDropdown(b.recentCases || []);
@@ -312,29 +396,45 @@ function renderCaseBoard() {
 
 function renderTranscript() {
   const turns = state.currentCase?.transcript || [];
-  if (turns.length === 0) {
+  const hasStreaming = Boolean(state.simStreamingText);
+  if (turns.length === 0 && !hasStreaming) {
     el.transcriptBox.innerHTML =
-      '<div class="empty-note">Dial your Twilio number, pick up the WebRTC receiver, or start the Protocol Simulator on the right.</div>';
+      '<div class="empty-note">Click <strong>Start Simulator Call</strong> (or button <strong>1. Switchboard Log</strong>) on the right to start talking to Hotel Bellweather.</div>';
     return;
   }
 
-  el.transcriptBox.innerHTML = turns
-    .map((t) => {
-      const cls = t.role === "user" ? "turn-user" : "turn-assistant";
-      const speaker = t.role === "user" ? "Detective" : `${t.characterName} (Ext ${t.extension})`;
-      return `
-        <div class="turn-bubble ${cls}">
-          <div class="turn-meta">
-            <span>${escapeHtml(speaker)}</span>
-            ${t.language ? `<span>[${escapeHtml(t.language)}]</span>` : ""}
-            <span>${formatTime(t.timestamp)}</span>
-            ${t.interrupted ? '<span class="turn-interrupted">INTERRUPTED</span>' : ""}
-          </div>
-          <div>${escapeHtml(t.content)}</div>
+  const parts = turns.map((t) => {
+    const cls = t.role === "user" ? "turn-user" : "turn-assistant";
+    const speaker = t.role === "user" ? "Detective" : `${t.characterName} (Ext ${t.extension})`;
+    return `
+      <div class="turn-bubble ${cls}">
+        <div class="turn-meta">
+          <span>${escapeHtml(speaker)}</span>
+          ${t.language ? `<span>[${escapeHtml(t.language)}]</span>` : ""}
+          <span>${formatTime(t.timestamp)}</span>
+          ${t.interrupted ? '<span class="turn-interrupted">INTERRUPTED</span>' : ""}
         </div>
-      `;
-    })
-    .join("");
+        <div>${formatSpokenHtml(t.content)}</div>
+      </div>
+    `;
+  });
+
+  if (hasStreaming) {
+    const activeExt = state.currentCase?.activeExtension || "0";
+    const activeChar =
+      state.bootstrap?.characters?.find((c) => c.extension === activeExt)?.name || "Switchboard";
+    parts.push(`
+      <div class="turn-bubble turn-assistant turn-streaming">
+        <div class="turn-meta">
+          <span>${escapeHtml(activeChar)} (Ext ${escapeHtml(activeExt)})</span>
+          <span>STREAMING…</span>
+        </div>
+        <div>${formatSpokenHtml(state.simStreamingText)}</div>
+      </div>
+    `);
+  }
+
+  el.transcriptBox.innerHTML = parts.join("");
   el.transcriptBox.scrollTop = el.transcriptBox.scrollHeight;
 }
 
@@ -454,6 +554,11 @@ function toggleSimulator(isReconnect = false) {
     el.btnSimSend.disabled = false;
     el.btnSimInterrupt.disabled = false;
     el.btnSimReconnect.disabled = false;
+    const hasSpeechRec = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    el.btnSimMic.disabled = !hasSpeechRec;
+    if (!hasSpeechRec) {
+      el.btnSimMic.title = "Browser SpeechRecognition unavailable (works in Chrome/Edge)";
+    }
 
     const setupFrame = {
       type: "setup",
@@ -473,6 +578,12 @@ function toggleSimulator(isReconnect = false) {
       },
     };
     ws.send(JSON.stringify(setupFrame));
+
+    // Flush any queued prompt/DTMF action triggered while the WebSocket was opening.
+    const pending = state.simPendingActions.splice(0);
+    for (const action of pending) {
+      setTimeout(action, 150);
+    }
   };
 
   ws.onmessage = (evt) => {
@@ -496,15 +607,12 @@ function toggleSimulator(isReconnect = false) {
         state.simTurnStartedAt = Date.now();
       }
       state.simCurrentBuffer += frame.token || "";
+      state.simStreamingText = state.simCurrentBuffer;
+      renderTranscript();
       if (frame.last) {
-        const spoken = state.simCurrentBuffer.replace(/\[[^\]]+\]\s*/g, "").trim();
-        if (el.simSpeakAudio.checked && spoken && window.speechSynthesis) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(spoken);
-          utter.lang = state.currentCase?.activeLanguage || "en-US";
-          window.speechSynthesis.speak(utter);
-        }
+        speakCharacterText(state.simCurrentBuffer);
         state.simCurrentBuffer = "";
+        state.simStreamingText = "";
       }
     }
   };
@@ -512,10 +620,14 @@ function toggleSimulator(isReconnect = false) {
   ws.onclose = () => {
     if (state.simWs === ws) {
       state.simWs = null;
+      state.simCurrentBuffer = "";
+      state.simStreamingText = "";
+      stopMicCapture();
       el.simStatus.textContent = "SIM: IDLE";
       el.btnSimConnect.textContent = "Start Simulator Call";
       el.simPromptInput.disabled = true;
       el.btnSimSend.disabled = true;
+      el.btnSimMic.disabled = true;
       el.btnSimInterrupt.disabled = true;
       el.btnSimReconnect.disabled = true;
     }
@@ -524,11 +636,14 @@ function toggleSimulator(isReconnect = false) {
 
 function sendSimulatorPrompt(text, lang) {
   if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) {
-    toggleSimulator(false);
-    setTimeout(() => sendSimulatorPrompt(text, lang), 300);
+    state.simPendingActions.push(() => sendSimulatorPrompt(text, lang));
+    if (!state.simWs || state.simWs.readyState === WebSocket.CLOSED) {
+      toggleSimulator(false);
+    }
     return;
   }
   state.simCurrentBuffer = "";
+  state.simStreamingText = "";
   state.simWs.send(
     JSON.stringify({
       type: "prompt",
@@ -546,13 +661,98 @@ function sendDtmfDigits(digits) {
     return;
   }
   if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) {
-    toggleSimulator(false);
-    setTimeout(() => sendDtmfDigits(digits), 300);
+    state.simPendingActions.push(() => sendDtmfDigits(digits));
+    if (!state.simWs || state.simWs.readyState === WebSocket.CLOSED) {
+      toggleSimulator(false);
+    }
     return;
   }
   for (const ch of digits) {
     state.simWs.send(JSON.stringify({ type: "dtmf", digit: ch }));
   }
+}
+
+function stopMicCapture() {
+  if (state.micRecognition) {
+    try {
+      state.micRecognition.stop();
+    } catch {
+      // ignore already-stopped recognition
+    }
+    state.micRecognition = null;
+  }
+  state.micListening = false;
+  if (el.btnSimMic) {
+    el.btnSimMic.classList.remove("btn-mic-active");
+    el.btnSimMic.textContent = "🎤 Talk";
+  }
+}
+
+function toggleMicCapture() {
+  if (state.micListening) {
+    stopMicCapture();
+    return;
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) return;
+
+  // If a character is currently speaking, speaking into the mic triggers a real barge-in interrupt!
+  if (window.speechSynthesis?.speaking || state.simCurrentBuffer) {
+    triggerSimInterrupt();
+  }
+
+  const recognition = new SpeechRec();
+  recognition.lang = el.simLang.value || state.currentCase?.activeLanguage || "en-US";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  state.micRecognition = recognition;
+  state.micListening = true;
+  el.btnSimMic.classList.add("btn-mic-active");
+  el.btnSimMic.textContent = "● Listening…";
+
+  recognition.onresult = (event) => {
+    let transcript = "";
+    let isFinal = false;
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      transcript += event.results[i][0].transcript;
+      if (event.results[i].isFinal) isFinal = true;
+    }
+    el.simPromptInput.value = transcript.trim();
+    if (isFinal && transcript.trim()) {
+      const spoken = transcript.trim();
+      el.simPromptInput.value = "";
+      stopMicCapture();
+      sendSimulatorPrompt(spoken, recognition.lang);
+    }
+  };
+
+  recognition.onerror = () => {
+    stopMicCapture();
+  };
+
+  recognition.onend = () => {
+    stopMicCapture();
+  };
+
+  recognition.start();
+}
+
+function triggerSimInterrupt() {
+  if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) return;
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  const partial =
+    state.simCurrentBuffer.slice(0, Math.max(12, Math.floor(state.simCurrentBuffer.length / 2))) ||
+    "Look, Detective, I swear I never";
+  const elapsed = state.simTurnStartedAt ? Date.now() - state.simTurnStartedAt : 420;
+  state.simWs.send(
+    JSON.stringify({
+      type: "interrupt",
+      utteranceUntilInterrupt: partial.trim(),
+      durationUntilInterruptMs: elapsed,
+    }),
+  );
+  state.simCurrentBuffer = "";
+  state.simStreamingText = "";
 }
 
 function wireHandlers() {
@@ -561,6 +761,13 @@ function wireHandlers() {
   });
 
   el.btnResetCase.addEventListener("click", async () => {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    if (state.simWs) {
+      state.simWs.close();
+      state.simWs = null;
+    }
+    state.simCurrentBuffer = "";
+    state.simStreamingText = "";
     const key = state.selectedCallerKey || DEFAULT_CALLER_KEY;
     const res = await fetch(`/api/cases/${encodeURIComponent(key)}/reset`, { method: "POST" });
     state.currentCase = await res.json();
@@ -586,23 +793,8 @@ function wireHandlers() {
   });
 
   el.btnSimConnect.addEventListener("click", () => toggleSimulator(false));
-
-  el.btnSimInterrupt.addEventListener("click", () => {
-    if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) return;
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
-    const partial =
-      state.simCurrentBuffer.slice(0, Math.max(12, Math.floor(state.simCurrentBuffer.length / 2))) ||
-      "Look, Detective, I swear I never";
-    const elapsed = state.simTurnStartedAt ? Date.now() - state.simTurnStartedAt : 420;
-    state.simWs.send(
-      JSON.stringify({
-        type: "interrupt",
-        utteranceUntilInterrupt: partial.trim(),
-        durationUntilInterruptMs: elapsed,
-      }),
-    );
-    state.simCurrentBuffer = "";
-  });
+  el.btnSimMic.addEventListener("click", () => toggleMicCapture());
+  el.btnSimInterrupt.addEventListener("click", () => triggerSimInterrupt());
 
   el.btnSimReconnect.addEventListener("click", () => {
     if (!state.simWs) return;

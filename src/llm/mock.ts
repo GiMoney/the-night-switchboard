@@ -275,6 +275,15 @@ export class MockLlmAdapter implements LlmAdapter {
             motive: lastUserMessage,
             key_evidence: "Detective oral accusation on line 501",
           });
+          if (accRes.stopTurnAfterTool) {
+            return {
+              fullText: String(accRes.data.verdictNarrative ?? ""),
+              aborted: false,
+              stoppedByTool: true,
+              toolCallsExecuted,
+              firstTokenLatencyMs: Date.now() - startTs,
+            };
+          }
           replyText =
             String(accRes.data.verdictNarrative ?? "") ||
             "Got your accusation on the precinct sheet, Detective!";

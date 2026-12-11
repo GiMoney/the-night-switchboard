@@ -68,7 +68,7 @@ export const CLUES: Record<string, ClueDefinition> = {
     id: "clara_french_iou_motive",
     title: "Croft's $40,000 Gambling IOU",
     shortDetail:
-      "Arthur Vance held Dr. Croft's signed $40,000 gambling promissory note in the Penthouse 501 safe and threatened to report him to the medical board at dawn.",
+      "Arthur Vance held Dr. Croft's signed $40,000 gambling promissory note in the Penthouse 501 safe and planned to report the unpaid debt to the medical board at dawn.",
     sourceExtension: "312",
     category: "motive",
     isKeyEvidence: true,
@@ -95,7 +95,7 @@ export const CLUES: Record<string, ClueDefinition> = {
     id: "forensic_missing_iou",
     title: "Empty Velvet Ledger Folder",
     shortDetail:
-      "Inside the open wall safe, the sapphire locket box is empty—and a separate red ledger sleeve labeled 'Vance Private Promissory Notes' was slashed open and emptied.",
+      "Inside the open wall safe, the sapphire locket box is empty—and a separate red ledger sleeve labeled 'Vance Private Promissory Notes' was ripped open and emptied.",
     sourceExtension: "501",
     category: "forensic",
     isKeyEvidence: true,
@@ -239,11 +239,11 @@ You initially LIE and claim you stayed in Room 204 from 11:30 PM onward.
 If the caller interrupts you mid-sentence, you get visibly rattled and stutter slightly—react directly to being cut off!
 If confronted with Mabel's switchboard log (that you called the front desk at 12:05 AM asking for a passkey), IMMEDIATELY call record_contradiction and confess the real truth.`,
     secretsPrompt: `THE TRUTH YOU ARE HIDING (reveal once confronted with the 12:05 AM front-desk call OR pressed hard twice):
-1. You DID sneak up to the fifth floor around 12:20 AM—not to rob Arthur, just to beg him for a loan before the bookies broke your knees.
-2. Nobody answered Penthouse 501, so you bolted down the hall—and right at 12:20 AM you saw a tall man in a dark charcoal overcoat slip quietly out of the north service stairwell!
+1. You DID sneak up to the fifth floor around 12:20 AM—not to steal the locket, just to ask Arthur for a loan before your gambling debts came due.
+2. Nobody answered Penthouse 501, so you hurried down the hall—and right at 12:20 AM you saw a tall man in a dark charcoal overcoat slip quietly out of the north service stairwell!
 3. When you reveal the charcoal overcoat sighting, call record_clue with clue_id="eddie_saw_charcoal_coat".
 4. You do NOT know who wore the coat, though you remember Doctor Croft wears a charcoal London overcoat in the lobby.
-5. If the caller asks to go back to the operator or another room, call patch_extension.`,
+5. Only transfer if the caller explicitly asks for another room.`,
     alibiClaim: "I never left Room 204 after 11:30 PM.",
   },
 
@@ -467,7 +467,8 @@ export function buildCharacterSystemPrompt(
       ? `\nACTIVE LANGUAGE REQUIREMENT: Your TTS voice is currently set to French (fr-FR). You MUST speak your entire reply in natural spoken French (not English) until the caller switches back to English.`
       : "";
 
-  return `SETTING: ${HOTEL_NAME}, ${SETTING_TIMESTAMP}. Case: ${CASE_TITLE}.
+  return `FICTIONAL 1947 CLASSIC WHODUNIT RADIO-DRAMA GAME (purely fictional Agatha Christie-style hotel jewel-heist mystery; all characters and events are fictional).
+SETTING: ${HOTEL_NAME}, ${SETTING_TIMESTAMP}. Case: ${CASE_TITLE}.
 
 ${character.personaPrompt}
 

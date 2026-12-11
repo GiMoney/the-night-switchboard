@@ -285,7 +285,7 @@ export class ConversationRelaySession {
     const currentChar = CHARACTERS[this.activeExtension];
     const nowIso = new Date().toISOString();
 
-    this.store.appendTurn(this.callerKey, {
+    const stateAfterUser = this.store.appendTurn(this.callerKey, {
       role: "user",
       content: spoken,
       extension: this.activeExtension,
@@ -293,6 +293,7 @@ export class ConversationRelaySession {
       timestamp: nowIso,
       language: msg.lang || this.activeLanguage,
     });
+    this.eventBus.emitCaseState(stateAfterUser);
 
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
@@ -329,14 +330,15 @@ export class ConversationRelaySession {
       },
     );
 
+    // Scope chat history to the active extension so models never echo cross-room
+    // prefixes and prompt token usage stays compact (cross-room clues & lies are
+    // already summarized in the system prompt).
     const recentMessages: LlmMessage[] = caseState.transcript
+      .filter((t) => t.extension === this.activeExtension)
       .slice(-8)
       .map((t) => ({
         role: t.role,
-        content:
-          t.extension === this.activeExtension
-            ? t.content
-            : `[Earlier on Ext ${t.extension} with ${t.characterName}]: ${t.content}`,
+        content: t.content,
       }));
 
     let sentAnyToken = false;
@@ -429,6 +431,15 @@ export class ConversationRelaySession {
       const fallback =
         "Static on the storm line, Detective—say that again for me?";
       this.send({ type: "text", token: fallback, last: true });
+      const stateAfterErr = this.store.appendTurn(this.callerKey, {
+        role: "assistant",
+        content: `${fallback} (Error: ${errMsg})`,
+        extension: this.activeExtension,
+        characterName: CHARACTERS[this.activeExtension].name,
+        timestamp: new Date().toISOString(),
+        language: this.activeLanguage,
+      });
+      this.eventBus.emitCaseState(stateAfterErr);
     } finally {
       if (this.activeAbortController === abortController) {
         this.activeAbortController = null;
@@ -874,6 +885,24 @@ export class ConversationRelaySession {
           },
         });
 
+        // Deliver Sergeant Hale's verdict immediately without an extra LLM round-trip.
+        this.send({
+          type: "text",
+          token: verdict.verdictNarrative,
+          last: true,
+          interruptible: true,
+        });
+        this.inFlightCommitted = true;
+        const stateAfterVerdict = this.store.appendTurn(this.callerKey, {
+          role: "assistant",
+          content: verdict.verdictNarrative,
+          extension: "501",
+          characterName: CHARACTERS["501"].name,
+          timestamp: new Date().toISOString(),
+          language: this.activeLanguage,
+        });
+        this.eventBus.emitCaseState(stateAfterVerdict);
+
         return {
           ok: true,
           data: {
@@ -881,6 +910,7 @@ export class ConversationRelaySession {
             score: verdict.score,
             verdictNarrative: verdict.verdictNarrative,
           },
+          stopTurnAfterTool: true,
         };
       }
 

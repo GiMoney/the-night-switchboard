@@ -258,6 +258,8 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
       hotelName: HOTEL_NAME,
       caseTitle: CASE_TITLE,
       settingTimestamp: SETTING_TIMESTAMP,
+      publicBaseUrl: config.publicBaseUrl,
+      isPublicHttps: config.publicBaseUrl.startsWith("https://"),
       llm: { provider: llm.providerName, model: llm.modelName },
       ttsProvider: config.voices.provider,
       twilio: getTwilioCapabilities(config),

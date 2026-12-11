@@ -32,6 +32,14 @@
       </div>
     </header>
 
+    <div class="readiness-bar" id="readiness-bar">
+      <span class="readiness-title">HACKATHON STATUS:</span>
+      <span class="readiness-item" id="ready-llm">Checking LLM…</span>
+      <span class="readiness-item" id="ready-twilio">Checking Twilio…</span>
+      <span class="readiness-item" id="ready-https">Checking Public URL…</span>
+      <span class="readiness-hint" id="ready-hint"></span>
+    </div>
+
     <main class="layout">
       <!-- LEFT COLUMN: Brass 1947 Switchboard, WebRTC Receiver, DTMF Keypad, Outbound Callback -->
       <section class="panel switchboard-panel">
@@ -150,15 +158,18 @@
         <div class="simulator-box" id="simulator-box">
           <div class="sim-toolbar">
             <button id="btn-sim-connect" class="btn btn-brass btn-sm">Start Simulator Call</button>
+            <button id="btn-sim-mic" class="btn btn-outline btn-sm" disabled title="Speak with your microphone (Web Speech API)">
+              🎤 Talk
+            </button>
             <button id="btn-sim-interrupt" class="btn btn-danger btn-sm" disabled>
-              ⚡ Barge-In Interrupt
+              ⚡ Barge-In
             </button>
             <button id="btn-sim-reconnect" class="btn btn-ghost btn-sm" disabled>
-              ↻ Test Reconnect
+              ↻ Reconnect
             </button>
             <label class="toggle-inline">
-              <input type="checkbox" id="sim-speak-audio" />
-              <span>Browser TTS</span>
+              <input type="checkbox" id="sim-speak-audio" checked />
+              <span>Voice Audio</span>
             </label>
           </div>
 
@@ -170,7 +181,7 @@
             <input
               id="sim-prompt-input"
               type="text"
-              placeholder="Speak as Detective (e.g. 'Check tonight's call log')"
+              placeholder="Click Start Simulator Call, then speak (🎤) or type here…"
               disabled
             />
             <button type="submit" class="btn btn-brass btn-sm" id="btn-sim-send" disabled>
@@ -185,7 +196,7 @@
             <button type="button" data-dtmf="312">
               2. Dial 312 (Clara)
             </button>
-            <button type="button" data-prompt="Bonsoir Clara, qui avez-vous vu dans le couloir?" data-lang="fr-FR">
+            <button type="button" data-prompt="Bonsoir Clara! Parlez-moi du docteur Croft et de son secret." data-lang="fr-FR">
               3. Ask Clara in French
             </button>
             <button type="button" data-dtmf="409">
@@ -197,8 +208,8 @@
             <button type="button" data-dtmf="501">
               6. Dial 501 (Sgt. Hale)
             </button>
-            <button type="button" data-prompt="Inspect the service door latch and the teacup." data-lang="en-US">
-              7. Inspect Forensics
+            <button type="button" data-prompt="Sergeant, inspect the service door latch right now." data-lang="en-US">
+              7. Inspect Service Door
             </button>
             <button type="button" data-prompt="Sergeant, arrest Doctor Croft in 409—he drugged Arthur for his forty thousand dollar IOU!" data-lang="en-US">
               8. Accuse Dr. Croft
@@ -218,8 +229,8 @@
       </section>
     </main>
 
-    <!-- Local bundled Twilio Voice JS SDK (zero external CDN dependency) -->
-    <script src="/vendor/twilio.min.js"></script>
+    <!-- Local bundled Twilio Voice JS SDK (deferred so UI renders immediately) -->
+    <script defer src="/vendor/twilio.min.js"></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

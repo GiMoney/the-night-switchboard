@@ -701,3 +701,64 @@ h3 {
 .tel-latency {
   color: var(--emerald);
 }
+
+.readiness-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 1.4rem;
+  background: rgba(16, 20, 29, 0.96);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+}
+
+.readiness-title {
+  color: var(--brass);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.readiness-item {
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+}
+
+.readiness-item.ok {
+  border-color: rgba(62, 201, 130, 0.55);
+  color: var(--emerald);
+}
+
+.readiness-item.warn {
+  border-color: rgba(255, 190, 79, 0.55);
+  color: var(--amber-glow);
+}
+
+.readiness-hint {
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  margin-left: auto;
+}
+
+.stage-cue {
+  color: var(--brass);
+  font-style: italic;
+  font-size: 0.74rem;
+  margin-right: 0.25rem;
+}
+
+.turn-streaming {
+  border-color: var(--amber-glow) !important;
+  box-shadow: 0 0 12px rgba(255, 190, 79, 0.16);
+}
+
+.btn-mic-active {
+  background: rgba(224, 82, 82, 0.28) !important;
+  border-color: var(--crimson) !important;
+  color: #ffd0d0 !important;
+}
