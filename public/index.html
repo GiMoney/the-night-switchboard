@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Night Switchboard — Hotel Bellweather (1947)</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">☎</div>
+        <div>
+          <h1>THE NIGHT SWITCHBOARD</h1>
+          <p class="subtitle">Hotel Bellweather · 1:14 AM, November 14, 1947 · Case #501</p>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <span class="pill" id="pill-phone">Twilio Line: Not Configured</span>
+        <span class="pill" id="pill-llm">LLM: Loading…</span>
+        <span class="pill" id="pill-tts">TTS: Loading…</span>
+        <span class="pill pill-live" id="pill-sse">SSE: Connecting</span>
+      </div>
+
+      <div class="case-switcher">
+        <label for="caller-select">Active Dossier</label>
+        <select id="caller-select"></select>
+        <button id="btn-reset-case" class="btn btn-ghost" title="Reset clues and memory for a clean demo take">
+          Reset Case
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- LEFT COLUMN: Brass 1947 Switchboard, WebRTC Receiver, DTMF Keypad, Outbound Callback -->
+      <section class="panel switchboard-panel">
+        <div class="panel-header">
+          <h2>Cord Switchboard</h2>
+          <span class="badge-brass" id="active-line-badge">EXT 0 · MABEL</span>
+        </div>
+
+        <div class="extension-list" id="extension-list"></div>
+
+        <div class="divider"></div>
+
+        <div class="call-controls">
+          <h3>Live Voice Receiver</h3>
+          <div class="receiver-actions">
+            <button id="btn-webrtc-call" class="btn btn-brass">
+              Pick Up WebRTC Receiver
+            </button>
+            <button id="btn-webrtc-hangup" class="btn btn-danger" disabled>
+              Hang Up
+            </button>
+          </div>
+          <p class="helper-note" id="webrtc-status">
+            Checking Twilio Voice JS SDK readiness…
+          </p>
+
+          <div class="keypad-wrap">
+            <div class="keypad-header">
+              <span>Telephone Keypad (DTMF)</span>
+              <span class="dtmf-readout" id="dtmf-readout">Dial 0, 204, 312, 409, or 501</span>
+            </div>
+            <div class="keypad" id="dtmf-keypad">
+              <button data-digit="1">1</button>
+              <button data-digit="2">2<span>ABC</span></button>
+              <button data-digit="3">3<span>DEF</span></button>
+              <button data-digit="4">4<span>GHI</span></button>
+              <button data-digit="5">5<span>JKL</span></button>
+              <button data-digit="6">6<span>MNO</span></button>
+              <button data-digit="7">7<span>PQRS</span></button>
+              <button data-digit="8">8<span>TUV</span></button>
+              <button data-digit="9">9<span>WXYZ</span></button>
+              <button data-digit="*">*</button>
+              <button data-digit="0">0<span>OPER</span></button>
+              <button data-digit="#">#</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="outbound-card">
+          <h3>Outbound Informant Callback</h3>
+          <p class="helper-note">
+            Trigger a real Twilio outbound call—the anonymous night bellhop calls your phone with a whispered lead.
+          </p>
+          <form id="outbound-form" class="outbound-form">
+            <input
+              id="outbound-phone"
+              type="tel"
+              placeholder="+14155550199"
+              autocomplete="tel"
+              required
+            />
+            <input
+              id="outbound-pin"
+              type="password"
+              placeholder="Demo PIN (if enabled)"
+              class="hidden"
+            />
+            <button type="submit" class="btn btn-outline" id="btn-outbound-call">
+              Ring My Phone
+            </button>
+          </form>
+          <p class="helper-note" id="outbound-status"></p>
+        </div>
+      </section>
+
+      <!-- CENTER COLUMN: Detective's Evidence Corkboard, Contradictions & Live Transcript -->
+      <section class="panel caseboard-panel">
+        <div class="panel-header">
+          <h2>Detective's Case Board</h2>
+          <div class="progress-chips">
+            <span class="chip" id="chip-clues">0 / 8 Clues</span>
+            <span class="chip chip-red" id="chip-lies">0 Lies Exposed</span>
+            <span class="chip chip-gold" id="chip-calls">Visit #0</span>
+          </div>
+        </div>
+
+        <div id="verdict-banner" class="verdict-banner hidden"></div>
+
+        <div class="section-label">Evidence Pins (Updated Live via Tool Calls)</div>
+        <div class="clue-grid" id="clue-grid"></div>
+
+        <div class="section-label">Exposed Alibi Contradictions</div>
+        <div class="contradictions-list" id="contradictions-list">
+          <div class="empty-note">
+            Catch a suspect lying against Mabel's switchboard log or Penthouse 501 forensics to crack their alibi.
+          </div>
+        </div>
+
+        <div class="section-label">Live Wire Transcript</div>
+        <div class="transcript-box" id="transcript-box">
+          <div class="empty-note">
+            Dial your Twilio number, pick up the WebRTC receiver, or start the Protocol Simulator on the right.
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Zero-Cost Conversation Relay Protocol Simulator & Live Telemetry -->
+      <section class="panel telemetry-panel">
+        <div class="panel-header">
+          <h2>Conversation Relay Inspector</h2>
+          <span class="badge-mono" id="sim-status">SIM: IDLE</span>
+        </div>
+
+        <div class="simulator-box" id="simulator-box">
+          <div class="sim-toolbar">
+            <button id="btn-sim-connect" class="btn btn-brass btn-sm">Start Simulator Call</button>
+            <button id="btn-sim-interrupt" class="btn btn-danger btn-sm" disabled>
+              ⚡ Barge-In Interrupt
+            </button>
+            <button id="btn-sim-reconnect" class="btn btn-ghost btn-sm" disabled>
+              ↻ Test Reconnect
+            </button>
+            <label class="toggle-inline">
+              <input type="checkbox" id="sim-speak-audio" />
+              <span>Browser TTS</span>
+            </label>
+          </div>
+
+          <form id="sim-prompt-form" class="sim-input-row">
+            <select id="sim-lang" title="Simulated Deepgram STT detected language">
+              <option value="en-US">en-US</option>
+              <option value="fr-FR">fr-FR</option>
+            </select>
+            <input
+              id="sim-prompt-input"
+              type="text"
+              placeholder="Speak as Detective (e.g. 'Check tonight's call log')"
+              disabled
+            />
+            <button type="submit" class="btn btn-brass btn-sm" id="btn-sim-send" disabled>
+              Send
+            </button>
+          </form>
+
+          <div class="quick-prompts" id="quick-prompts">
+            <button type="button" data-prompt="Mabel, read me tonight's switchboard call log." data-lang="en-US">
+              1. Switchboard Log
+            </button>
+            <button type="button" data-dtmf="312">
+              2. Dial 312 (Clara)
+            </button>
+            <button type="button" data-prompt="Bonsoir Clara, qui avez-vous vu dans le couloir?" data-lang="fr-FR">
+              3. Ask Clara in French
+            </button>
+            <button type="button" data-dtmf="409">
+              4. Dial 409 (Dr. Croft)
+            </button>
+            <button type="button" data-prompt="Mabel's log proves you called 501 at 11:40, Doctor—you lied!" data-lang="en-US">
+              5. Catch Croft Lying
+            </button>
+            <button type="button" data-dtmf="501">
+              6. Dial 501 (Sgt. Hale)
+            </button>
+            <button type="button" data-prompt="Inspect the service door latch and the teacup." data-lang="en-US">
+              7. Inspect Forensics
+            </button>
+            <button type="button" data-prompt="Sergeant, arrest Doctor Croft in 409—he drugged Arthur for his forty thousand dollar IOU!" data-lang="en-US">
+              8. Accuse Dr. Croft
+            </button>
+          </div>
+
+          <div class="sim-stream-preview" id="sim-stream-preview">
+            <span class="mono-label">LAST WS OUTBOUND:</span>
+            <span id="sim-last-frame">Waiting for call…</span>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section-label">Live Twilio Protocol Telemetry</div>
+        <div class="telemetry-feed" id="telemetry-feed"></div>
+      </section>
+    </main>
+
+    <!-- Local bundled Twilio Voice JS SDK (zero external CDN dependency) -->
+    <script src="/vendor/twilio.min.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

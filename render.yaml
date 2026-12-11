@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: the-night-switchboard
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: PUBLIC_BASE_URL
+        sync: false # Set to your https://<service>.onrender.com URL after creation
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: TWILIO_TWIML_APP_SID
+        sync: false
+      - key: TTS_PROVIDER
+        value: ElevenLabs
+      - key: TWILIO_VALIDATE_SIGNATURE
+        value: "true"
+      - key: ALLOW_LOCAL_SIMULATOR
+        value: "true"
+      - key: MAX_OUTBOUND_PER_NUMBER_PER_DAY
+        value: "3"
+      - key: OUTBOUND_ALLOWED_PREFIXES
+        value: "+1"
+      - key: MAX_CALL_DURATION_SECONDS
+        value: "900"
