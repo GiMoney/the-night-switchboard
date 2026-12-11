@@ -502,6 +502,10 @@ function renderTelemetry() {
 // --- Twilio Voice JS SDK WebRTC Calling ---
 async function startWebRtcCall() {
   try {
+    if (state.simWs) {
+      state.simWs.close();
+      state.simWs = null;
+    }
     el.btnWebRtcCall.disabled = true;
     el.webrtcStatus.textContent = "Requesting Twilio Access Token…";
     const tokenRes = await fetch("/api/voice-token", {
@@ -798,12 +802,14 @@ function wireHandlers() {
 
   el.btnResetCase.addEventListener("click", async () => {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
+    hangupWebRtcCall();
     if (state.simWs) {
       state.simWs.close();
       state.simWs = null;
     }
     state.simCurrentBuffer = "";
     state.simStreamingText = "";
+    setVoiceActivity("", "LINE IDLE — Case reset cleanly");
     const key = state.selectedCallerKey || DEFAULT_CALLER_KEY;
     const res = await fetch(`/api/cases/${encodeURIComponent(key)}/reset`, { method: "POST" });
     state.currentCase = await res.json();

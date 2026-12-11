@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import WebSocket from "ws";
 import { loadConfig } from "../src/config.js";
+import { StreamingTokenSanitizer, sanitizeSpokenText } from "../src/llm/tokenSanitizer.js";
 import { MockLlmAdapter } from "../src/llm/mock.js";
 import { createSwitchboardServer } from "../src/server.js";
 import { SwitchboardStore } from "../src/storage/store.js";
@@ -461,9 +462,61 @@ test("Spoken-clue safety net auto-pins Clara's passkey & motive even if LLM omit
     const clues = store.getCase(callerKey)!.clues.map((c) => c.clueId);
     assert.ok(clues.includes("clara_missing_passkey"));
     assert.ok(clues.includes("clara_french_iou_motive"));
+
+    // Phantom 0ms/empty micro-interrupt after turn finished must NOT erase Clara's spoken reply!
+    ws.send(
+      JSON.stringify({
+        type: "interrupt",
+        utteranceUntilInterrupt: "",
+        durationUntilInterruptMs: 120,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    const lastTurn = store.getCase(callerKey)!.transcript.at(-1)!;
+    assert.match(lastTurn.content, /brass passkey vanished/);
+
+    // Duplicate trailing 1-word STT fragment ("Croft." right after "...Doctor Croft.") must be dropped
+    const countBefore = store.getCase(callerKey)!.transcript.length;
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "Croft",
+        lang: "en-US",
+        last: true,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(store.getCase(callerKey)!.transcript.length, countBefore);
+
     ws.close();
   } finally {
     await server.close();
     store.close();
   }
+});
+
+test("StreamingTokenSanitizer strips </think>, <think> blocks, XML, markdown, and unknown tags while preserving ElevenLabs v4 audio tags", () => {
+  const s = new StreamingTokenSanitizer();
+  const chunks = [
+    "<thi",
+    "nk>internal reasoning</thi",
+    "nk>[clears throat] **Very well**, I will cooperate.\n</th",
+    "ink>\n\n[vociferous] [whispering] Keep it quiet.",
+  ];
+  let out = "";
+  for (const c of chunks) out += s.push(c);
+  out += s.flush();
+
+  assert.equal(out.includes("</think>"), false);
+  assert.equal(out.includes("internal reasoning"), false);
+  assert.equal(out.includes("**"), false);
+  assert.equal(out.includes("[vociferous]"), false);
+  assert.match(out, /\[clears throat\]/);
+  assert.match(out, /\[whispering\]/);
+  assert.match(out, /Very well, I will cooperate\./);
+
+  assert.equal(
+    sanitizeSpokenText("Hello world!\n</think>\n\n"),
+    "Hello world!",
+  );
 });

@@ -2,6 +2,7 @@ import type { WebSocket } from "ws";
 import type { AppConfig } from "../config.js";
 import type { SwitchboardEventBus } from "../events/eventBus.js";
 import { getToolsForExtension } from "../llm/tools.js";
+import { sanitizeSpokenText, StreamingTokenSanitizer } from "../llm/tokenSanitizer.js";
 import type { LlmAdapter, LlmMessage, ToolExecutionResult } from "../llm/types.js";
 import type { SwitchboardStore } from "../storage/store.js";
 import {
@@ -70,6 +71,8 @@ export class ConversationRelaySession {
   private inFlightCommitted = false;
 
   private pendingInterruptContext: { utteranceUntilInterrupt: string } | null = null;
+  private lastPromptText = "";
+  private lastPromptAt = 0;
 
   private dtmfBuffer = "";
   private dtmfTimer: NodeJS.Timeout | null = null;
@@ -279,6 +282,28 @@ export class ConversationRelaySession {
     const spoken = (msg.voicePrompt || "").trim();
     if (!spoken) return;
 
+    // Drop trailing 1-word STT echo fragments (e.g. "So who do you think did it"
+    // immediately followed <900ms later by "it") so they don't abort the real turn.
+    const nowMs = Date.now();
+    const spokenNorm = spoken.toLowerCase().replace(/[^a-z0-9\s']/g, "").trim();
+    const prevWords = this.lastPromptText
+      .toLowerCase()
+      .replace(/[^a-z0-9\s']/g, "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (
+      nowMs - this.lastPromptAt < 900 &&
+      spokenNorm.length > 0 &&
+      !spokenNorm.includes(" ") &&
+      prevWords.length > 1 &&
+      prevWords[prevWords.length - 1] === spokenNorm
+    ) {
+      return;
+    }
+    this.lastPromptText = spoken;
+    this.lastPromptAt = nowMs;
+
     this.clearSilenceTimer();
     this.silenceNudgedThisTurn = false;
     this.clearDtmfBuffer();
@@ -355,7 +380,23 @@ export class ConversationRelaySession {
       }));
 
     let sentAnyToken = false;
+    const sanitizer = new StreamingTokenSanitizer();
     const turnStart = Date.now();
+
+    const emitSanitizedChunk = (rawChunk: string, finalFlush = false): void => {
+      const clean = finalFlush ? sanitizer.flush() : sanitizer.push(rawChunk);
+      if (!clean) return;
+      // Avoid sending pure whitespace before any real words have started.
+      if (!sentAnyToken && !clean.trim()) return;
+      sentAnyToken = true;
+      this.inFlightAssistantText += clean;
+      this.send({
+        type: "text",
+        token: clean,
+        last: false,
+        interruptible: true,
+      });
+    };
 
     try {
       const result = await this.llm.streamReply({
@@ -369,17 +410,11 @@ export class ConversationRelaySession {
         signal: abortController.signal,
         onToken: (token) => {
           if (abortController.signal.aborted || turnSeq !== this.activeTurnSeq) return;
-          sentAnyToken = true;
-          this.inFlightAssistantText += token;
-          this.send({
-            type: "text",
-            token,
-            last: false,
-            interruptible: true,
-          });
+          emitSanitizedChunk(token, false);
         },
         executeTool: async (toolName, args) => {
           if (toolName === "patch_extension") {
+            emitSanitizedChunk("", true);
             if (sentAnyToken) {
               // Finalize the outgoing speaker's transition sentence before switching voices.
               this.send({ type: "text", token: "", last: true });
@@ -406,19 +441,26 @@ export class ConversationRelaySession {
 
       if (turnSeq !== this.activeTurnSeq) return;
 
+      if (!result.aborted) {
+        emitSanitizedChunk("", true);
+      }
+
+      const cleanFullText =
+        this.inFlightAssistantText.trim() || sanitizeSpokenText(result.fullText);
+
       if (!result.aborted && !result.stoppedByTool) {
         if (sentAnyToken) {
           this.send({ type: "text", token: "", last: true });
-        } else if (result.fullText) {
-          this.send({ type: "text", token: result.fullText, last: true });
+        } else if (cleanFullText) {
+          this.send({ type: "text", token: cleanFullText, last: true });
         }
       }
 
-      if (!this.inFlightCommitted && result.fullText && !result.aborted) {
+      if (!this.inFlightCommitted && cleanFullText && !result.aborted) {
         this.inFlightCommitted = true;
         this.store.appendTurn(this.callerKey, {
           role: "assistant",
-          content: result.fullText,
+          content: cleanFullText,
           extension: currentChar.extension,
           characterName: currentChar.name,
           timestamp: new Date().toISOString(),
@@ -426,8 +468,8 @@ export class ConversationRelaySession {
         });
       }
 
-      if (result.fullText && !result.aborted) {
-        this.reconcileSpokenClues(currentChar.extension, result.fullText);
+      if (cleanFullText && !result.aborted) {
+        this.reconcileSpokenClues(currentChar.extension, cleanFullText);
       }
 
       const finalState = this.store.getOrCreateCase(this.callerKey, false);
@@ -440,7 +482,7 @@ export class ConversationRelaySession {
           kind: "assistant_turn",
           extension: currentChar.extension,
           characterName: currentChar.name,
-          summary: result.fullText || `(Executed tools: ${result.toolCallsExecuted.join(", ")})`,
+          summary: cleanFullText || `(Executed tools: ${result.toolCallsExecuted.join(", ")})`,
           latencyMs: result.firstTokenLatencyMs ?? Date.now() - turnStart,
           meta: {
             tools: result.toolCallsExecuted,
@@ -486,55 +528,77 @@ export class ConversationRelaySession {
 
   private handleInterrupt(msg: InterruptMessage): void {
     const interruptedText = (msg.utteranceUntilInterrupt || "").trim();
+    const durationMs = Number(msg.durationUntilInterruptMs ?? 0);
+    const hadActiveStream = Boolean(this.activeAbortController);
 
     if (this.activeAbortController) {
       this.activeAbortController.abort();
       this.activeAbortController = null;
     }
 
-    if (this.callerKey) {
-      const char = CHARACTERS[this.activeExtension];
-      if (!this.inFlightCommitted && (this.inFlightAssistantText || interruptedText)) {
-        this.inFlightCommitted = true;
-        this.store.appendTurn(this.callerKey, {
-          role: "assistant",
-          content: interruptedText
-            ? `${interruptedText} [interrupted by caller]`
-            : "[interrupted by caller]",
-          extension: this.activeExtension,
-          characterName: char.name,
-          timestamp: new Date().toISOString(),
-          interrupted: true,
-          language: this.activeLanguage,
-        });
-      } else {
-        this.store.replaceLastAssistantTurnOnInterrupt(
-          this.callerKey,
-          this.activeExtension,
-          interruptedText,
-        );
-      }
+    if (!this.callerKey) return;
 
-      const updated = this.store.recordInterruption(this.callerKey, this.activeExtension);
-      this.pendingInterruptContext = {
-        utteranceUntilInterrupt: interruptedText || "...",
-      };
+    const char = CHARACTERS[this.activeExtension];
 
-      this.eventBus.emitCaseState(updated);
+    // Ignore phantom 0ms/empty speaker-bleed interrupts after a turn already finished
+    // so we don't wipe the character's completed reply or trigger false scolding.
+    if (!hadActiveStream && !interruptedText && durationMs < 350) {
       this.eventBus.emitTelemetry({
         callerKey: this.callerKey,
         sessionId: this.sessionId,
-        kind: "interrupt",
+        kind: "twilio_info",
         extension: this.activeExtension,
         characterName: char.name,
-        summary: `Caller interrupted ${char.name} at ${msg.durationUntilInterruptMs}ms: "${interruptedText || "(early cut-off)"}"`,
-        latencyMs: msg.durationUntilInterruptMs,
-        meta: {
-          utteranceUntilInterrupt: interruptedText,
-          durationUntilInterruptMs: msg.durationUntilInterruptMs,
-        },
+        summary: `Ignored micro-interrupt (${durationMs}ms, empty utterance) on Ext ${this.activeExtension}.`,
       });
+      return;
     }
+
+    const effectiveSpoken = interruptedText || this.inFlightAssistantText.trim();
+
+    if (!this.inFlightCommitted && effectiveSpoken) {
+      this.inFlightCommitted = true;
+      this.store.appendTurn(this.callerKey, {
+        role: "assistant",
+        content: `${effectiveSpoken} [interrupted by caller]`,
+        extension: this.activeExtension,
+        characterName: char.name,
+        timestamp: new Date().toISOString(),
+        interrupted: true,
+        language: this.activeLanguage,
+      });
+    } else if (interruptedText) {
+      this.store.replaceLastAssistantTurnOnInterrupt(
+        this.callerKey,
+        this.activeExtension,
+        interruptedText,
+      );
+    }
+
+    const updated = this.store.recordInterruption(this.callerKey, this.activeExtension);
+
+    // Only instruct the NPC to react to being cut off when a real mid-sentence
+    // barge-in occurred (at least ~12 chars spoken or >= 350ms playback).
+    if (interruptedText.length >= 12 || durationMs >= 350) {
+      this.pendingInterruptContext = {
+        utteranceUntilInterrupt: effectiveSpoken || "...",
+      };
+    }
+
+    this.eventBus.emitCaseState(updated);
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "interrupt",
+      extension: this.activeExtension,
+      characterName: char.name,
+      summary: `Caller interrupted ${char.name} at ${durationMs}ms: "${effectiveSpoken || "(early cut-off)"}"`,
+      latencyMs: durationMs,
+      meta: {
+        utteranceUntilInterrupt: effectiveSpoken,
+        durationUntilInterruptMs: durationMs,
+      },
+    });
   }
 
   private async handleDtmf(msg: DtmfMessage): Promise<void> {
@@ -1000,6 +1064,8 @@ export class ConversationRelaySession {
     this.activeExtension = targetExt;
     this.activeLanguage = targetLang;
     this.pendingInterruptContext = null;
+    this.inFlightAssistantText = "";
+    this.inFlightCommitted = true;
 
     const updatedState = this.store.setExtensionAndLanguage(
       this.callerKey,

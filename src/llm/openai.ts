@@ -32,11 +32,15 @@ export class OpenAiLlmAdapter implements LlmAdapter {
     signal: AbortSignal,
   ) {
     const groqLatencyParams: Record<string, unknown> = {};
+    let maxCompletionTokens = 450;
     if (this.providerName === "groq") {
       if (/qwen3/i.test(model)) {
         groqLatencyParams.reasoning_effort = "none";
       } else if (/gpt-oss/i.test(model)) {
+        // GPT-OSS models consume part of max_completion_tokens on internal reasoning;
+        // give enough budget so spoken replies are never truncated mid-sentence.
         groqLatencyParams.reasoning_effort = "low";
+        maxCompletionTokens = 950;
       }
     }
 
@@ -46,7 +50,7 @@ export class OpenAiLlmAdapter implements LlmAdapter {
         messages,
         tools,
         temperature: 0.75,
-        max_completion_tokens: 450,
+        max_completion_tokens: maxCompletionTokens,
         stream: true,
         ...groqLatencyParams,
       } as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,

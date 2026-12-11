@@ -264,9 +264,9 @@ export class SwitchboardStore {
     for (let i = state.transcript.length - 1; i >= 0; i -= 1) {
       const turn = state.transcript[i];
       if (turn.role === "assistant" && turn.extension === extension) {
-        turn.content = trimmed
-          ? `${trimmed} [interrupted by caller]`
-          : "[interrupted by caller before finishing]";
+        if (trimmed) {
+          turn.content = `${trimmed} [interrupted by caller]`;
+        }
         turn.interrupted = true;
         break;
       }
