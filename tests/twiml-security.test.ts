@@ -127,4 +127,9 @@ test("free LLM provider config supports Groq, Gemini 3.5 Flash-Lite default, and
   assert.equal(resolveEffectiveLlmProvider(ghModelsCfg), "openai");
   const ghAdapter = createLlmAdapter(ghModelsCfg);
   assert.equal(ghAdapter.modelName, "openai/gpt-4.1-mini");
+
+  const renderCfg = loadConfig({
+    RENDER_EXTERNAL_URL: "https://the-night-switchboard-xyz.onrender.com/",
+  });
+  assert.equal(renderCfg.publicBaseUrl, "https://the-night-switchboard-xyz.onrender.com");
 });

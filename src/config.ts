@@ -86,7 +86,9 @@ function normalizeBaseUrl(raw: string): string {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = parseIntOr(env.PORT, 3000);
   const publicBaseUrl = normalizeBaseUrl(
-    env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`,
+    env.PUBLIC_BASE_URL?.trim() ||
+      env.RENDER_EXTERNAL_URL?.trim() ||
+      `http://localhost:${port}`,
   );
 
   const ttsProvider: TtsProviderName =

@@ -32,9 +32,20 @@ function upsertEnvValue(envPath: string, key: string, value: string): void {
 }
 
 async function main(): Promise<void> {
+  const urlFlagIdx = process.argv.indexOf("--url");
+  const cliUrl =
+    urlFlagIdx >= 0 && process.argv[urlFlagIdx + 1]
+      ? process.argv[urlFlagIdx + 1].trim().replace(/\/+$/, "")
+      : "";
+
   const accountSid = process.env.TWILIO_ACCOUNT_SID?.trim();
   const authToken = process.env.TWILIO_AUTH_TOKEN?.trim();
-  const publicBaseUrl = process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "");
+  const publicBaseUrl =
+    cliUrl || process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "");
+
+  if (cliUrl && cliUrl.startsWith("https://")) {
+    upsertEnvValue(ENV_PATH, "PUBLIC_BASE_URL", cliUrl);
+  }
 
   if (!accountSid || !authToken) {
     console.error(
