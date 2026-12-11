@@ -34,8 +34,12 @@ export class OpenAiLlmAdapter implements LlmAdapter {
     const groqLatencyParams: Record<string, unknown> = {};
     let maxCompletionTokens = 450;
     if (this.providerName === "groq") {
+      groqLatencyParams.frequency_penalty = 0.25;
       if (/qwen3/i.test(model)) {
         groqLatencyParams.reasoning_effort = "none";
+        // Stop immediately if Qwen3 emits a stray closing </think> tag so it never
+        // leaks into TTS or repeats its spoken answer after the tag.
+        groqLatencyParams.stop = ["</think>"];
       } else if (/gpt-oss/i.test(model)) {
         // GPT-OSS models consume part of max_completion_tokens on internal reasoning;
         // give enough budget so spoken replies are never truncated mid-sentence.
