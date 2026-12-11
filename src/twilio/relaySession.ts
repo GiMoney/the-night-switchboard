@@ -459,7 +459,35 @@ export class ConversationRelaySession {
     });
 
     const historyMessages = this.buildHistoryMessages(state, mission);
-    const tools = getToolsForStage(mission.stage);
+    // Scope tools safely to what the caller actually said so an LLM can NEVER
+    // hallucinate cutting a wire or submitting a door code during a "Wait, repeat that!" barge-in.
+    const latestUserTurn = [...state.transcript].reverse().find((t) => t.role === "user");
+    const lastSpoken = latestUserTurn?.content ?? "";
+    const tools = getToolsForStage(mission.stage).filter((tool) => {
+      if (tool.name === "cut_conduit") {
+        const lower = lastSpoken.toLowerCase();
+        const colorsMentioned = [
+          /\b(cobalt|blue)\b/.test(lower),
+          /\b(amber|yellow|orange|gold)\b/.test(lower),
+          /\b(red|crimson)\b/.test(lower),
+        ].filter(Boolean).length;
+        if (colorsMentioned === 0) return false;
+        if (
+          colorsMentioned === 1 &&
+          /\b(don't|dont|do not|never|not|stop|wait|no)\b/.test(lower)
+        ) {
+          return false;
+        }
+        return true;
+      }
+      if (tool.name === "submit_door_code") {
+        return Boolean(extractSpokenThreeDigitCode(lastSpoken));
+      }
+      if (tool.name === "end_call") {
+        return /\b(goodbye|bye|hang up|end call|disconnect)\b/i.test(lastSpoken);
+      }
+      return true;
+    });
     const sanitizer = new StreamingTokenSanitizer();
     const speakerId = mission.activeSpeaker;
     const speakerName = VOICE_CAST[speakerId].name;
@@ -495,11 +523,15 @@ export class ConversationRelaySession {
 
       if (result.aborted) return;
 
-      if (!result.stoppedByTool) {
+      let spokenText = this.inFlightAssistantText.trim();
+      if (!result.stoppedByTool && !spokenText) {
+        // Safety net if a reasoning model hits a stop token before emitting speech.
+        spokenText = this.buildContextualFallbackLine(mission);
+        this.inFlightAssistantText = spokenText;
+        this.send({ type: "text", token: spokenText, last: true });
+      } else if (!result.stoppedByTool) {
         this.send({ type: "text", token: "", last: true });
       }
-
-      const spokenText = this.inFlightAssistantText.trim();
       if (spokenText && !this.inFlightCommitted) {
         this.inFlightCommitted = true;
         const latest = this.store.appendTurn(this.callerKey, {
@@ -546,6 +578,22 @@ export class ConversationRelaySession {
       this.send({ type: "text", token: recovery, last: true });
       this.resetSilenceTimer();
     }
+  }
+
+  private buildContextualFallbackLine(mission: ActiveMission): string {
+    if (mission.stage === "stage1_breaker") {
+      return `[gasp] Hands off! Gauge reads ${mission.stage1.voltage.replace("V", "")} volts, ${mission.stage1.pattern.toLowerCase()}—red, cobalt, or amber, which wire do I cut?`;
+    }
+    if (mission.stage === "stage2_door") {
+      return `I'm at the keypad—Sector ${mission.stage2.sector}, digits ${spellDigitsNaturally(mission.stage2.stampedDigits)}. Punch the transformed code plus pound!`;
+    }
+    if (mission.stage === "stage2_hijack") {
+      return `[chuckles] Still trying to fight the containment lock, Operator?`;
+    }
+    if (mission.stage === "stage3_airlock") {
+      return `Sas en attente. Prononcez le mot français, ou composez étoile neuf dièse.`;
+    }
+    return `[panting] Copy that, Operator—stay on the line with me!`;
   }
 
   private buildHistoryMessages(state: OperatorState, mission: ActiveMission): LlmMessage[] {

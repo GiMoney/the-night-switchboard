@@ -78,7 +78,9 @@ export class GeminiLlmAdapter implements LlmAdapter {
           systemInstruction: request.systemPrompt,
           temperature: 0.75,
           maxOutputTokens: 280,
-          tools: [{ functionDeclarations }],
+          ...(functionDeclarations.length > 0
+            ? { tools: [{ functionDeclarations }] }
+            : {}),
         },
       });
 

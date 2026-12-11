@@ -47,7 +47,7 @@ export class AnthropicLlmAdapter implements LlmAdapter {
           max_tokens: 280,
           temperature: 0.75,
           system: request.systemPrompt,
-          tools,
+          ...(tools.length > 0 ? { tools } : {}),
           messages: conversation,
         },
         { signal: request.signal },

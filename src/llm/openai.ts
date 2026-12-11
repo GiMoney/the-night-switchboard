@@ -52,7 +52,7 @@ export class OpenAiLlmAdapter implements LlmAdapter {
       {
         model,
         messages,
-        tools,
+        ...(tools.length > 0 ? { tools } : {}),
         temperature: 0.75,
         max_completion_tokens: maxCompletionTokens,
         stream: true,

@@ -166,6 +166,7 @@ export class DeadSignalStore {
 
   wipeOperator(callerKey: string): OperatorState {
     this.db.prepare("DELETE FROM operators WHERE caller_key = ?").run(callerKey);
+    this.db.prepare("DELETE FROM leaderboard WHERE caller_key = ?").run(callerKey);
     return this.getOrCreateOperator(callerKey);
   }
 

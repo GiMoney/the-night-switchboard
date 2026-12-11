@@ -119,6 +119,23 @@ test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door 
       "barge-in save recorded",
     );
 
+    // 2b. Asking survivor to stop & repeat the meter MUST NEVER cut a wire or deduct time!
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "Wait stop! Hold on, tell me the meter again!",
+        last: true,
+      }),
+    );
+    await waitFor(
+      () => received.filter((m) => m.type === "text" && m.last === true).length >= 2,
+      2000,
+      "barge-in repeat reply",
+    );
+    assert.equal(store.getOperator("operator_e2e")!.activeMission.mistakes, 0);
+    assert.equal(store.getOperator("operator_e2e")!.activeMission.penaltySec, 0);
+    assert.equal(store.getOperator("operator_e2e")!.activeMission.stage, "stage1_breaker");
+
     // 3. Wrong wire test -> spark-error SFX + 30s penalty
     ws.send(
       JSON.stringify({
