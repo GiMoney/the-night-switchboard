@@ -393,3 +393,77 @@ test("Voice-requested patch_extension preserves chronological transcript order a
     store.close();
   }
 });
+
+test("Spoken-clue safety net auto-pins Clara's passkey & motive even if LLM omits record_clue tool call", async () => {
+  const store = new SwitchboardStore(":memory:");
+  const baseConfig = loadConfig({
+    PORT: "0",
+    TWILIO_VALIDATE_SIGNATURE: "false",
+    ALLOW_LOCAL_SIMULATOR: "true",
+  });
+  const noToolLlm = {
+    providerName: "mock" as const,
+    modelName: "text-only-stub",
+    async streamReply(req: { onToken: (tok: string) => void }) {
+      const text =
+        "He visited at eleven fifteen and my brass passkey vanished—and Arthur held his forty thousand dollar promissory note!";
+      req.onToken(text);
+      return {
+        fullText: text,
+        aborted: false,
+        stoppedByTool: false,
+        toolCallsExecuted: [],
+        firstTokenLatencyMs: 10,
+      };
+    },
+  };
+  const server = createSwitchboardServer({
+    config: baseConfig,
+    store,
+    llm: noToolLlm,
+    silenceTimeoutMs: 60_000,
+  });
+
+  await new Promise<void>((resolve) => server.httpServer.listen(0, resolve));
+  const port = (server.httpServer.address() as AddressInfo).port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/conversation-relay?simulator=1`);
+  const collector = createFrameCollector(ws);
+
+  try {
+    await new Promise<void>((resolve) => ws.once("open", resolve));
+    const callerKey = "clue_safetynet_caller";
+    ws.send(
+      JSON.stringify({
+        type: "setup",
+        sessionId: "VX_CLUE_NET",
+        accountSid: "AC_TEST",
+        callSid: "CA_CLUE_NET",
+        from: callerKey,
+        to: "+15551947501",
+        connectionType: "initial",
+        customParameters: { callerKey, entryMode: "simulator", startingExtension: "312" },
+      }),
+    );
+    await collector.waitFor((f) => f.type === "text" && f.last === true, "Clara greeting");
+
+    collector.clear();
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "Tell me everything about Doctor Croft.",
+        lang: "en-US",
+        last: true,
+      }),
+    );
+    await collector.waitFor((f) => f.type === "text" && f.last === true, "Clara spoken reply");
+    await new Promise((r) => setTimeout(r, 30));
+
+    const clues = store.getCase(callerKey)!.clues.map((c) => c.clueId);
+    assert.ok(clues.includes("clara_missing_passkey"));
+    assert.ok(clues.includes("clara_french_iou_motive"));
+    ws.close();
+  } finally {
+    await server.close();
+    store.close();
+  }
+});

@@ -426,6 +426,10 @@ export class ConversationRelaySession {
         });
       }
 
+      if (result.fullText && !result.aborted) {
+        this.reconcileSpokenClues(currentChar.extension, result.fullText);
+      }
+
       const finalState = this.store.getOrCreateCase(this.callerKey, false);
       this.eventBus.emitCaseState(finalState);
 
@@ -1127,6 +1131,50 @@ export class ConversationRelaySession {
       type: "hints",
       hints: char.speechHints.join(","),
     });
+  }
+
+  /**
+   * Safety net for fast voice LLMs: if a character speaks a known secret aloud
+   * without also invoking `record_clue`, pin the corresponding clue so the live
+   * Case Board stays 100% consistent with what the caller heard.
+   */
+  private reconcileSpokenClues(extension: ExtensionId, spokenText: string): void {
+    const t = spokenText.toLowerCase();
+    const toUnlock: string[] = [];
+
+    if (extension === "204") {
+      if (/(charcoal\s+overcoat|charcoal\s+coat|service\s+stair)/.test(t)) {
+        toUnlock.push("eddie_saw_charcoal_coat");
+      }
+    } else if (extension === "312") {
+      if (/(passkey|passe-partout|clé\s+de\s+service|vanity|coiffeuse)/.test(t)) {
+        toUnlock.push("clara_missing_passkey");
+      }
+      if (
+        /(forty\s+thousand|40,000|quarante\s+mille|baccarat|promissory\s+note|reconnaissance\s+de\s+dette|iou)/.test(
+          t,
+        )
+      ) {
+        toUnlock.push("clara_french_iou_motive");
+      }
+    } else if (extension === "501") {
+      if (/(chloral\s+hydrate|sedative|bitter\s+almond)/.test(t)) {
+        toUnlock.push("forensic_chloral_tea");
+      }
+      if (/(cufflink|j\.?\s*c\.?)/.test(t)) {
+        toUnlock.push("forensic_jc_cufflink");
+      }
+      if (/(promissory\s+notes|velvet\s+ledger|medical\s+board)/.test(t)) {
+        toUnlock.push("forensic_missing_iou");
+      }
+    }
+
+    for (const clueId of toUnlock) {
+      const res = this.store.unlockClue(this.callerKey, clueId, extension);
+      if (res.newlyUnlocked) {
+        this.emitClueUnlocked(clueId);
+      }
+    }
   }
 
   private emitClueUnlocked(clueId: string): void {
