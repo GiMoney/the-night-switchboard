@@ -14,6 +14,7 @@
 
 const ALLOWED_AUDIO_TAGS = new Set([
   "whispering",
+  "panting",
   "sighs",
   "gasp",
   "clears throat",
@@ -21,8 +22,15 @@ const ALLOWED_AUDIO_TAGS = new Set([
   "sarcastic",
   "laughs",
   "chuckles",
+  "excited",
+  "relieved",
+  "urgent",
+  "frantic",
+  "quietly",
   "slowly",
   "briskly",
+  "fast",
+  "slow, low voice",
 ]);
 
 export class StreamingTokenSanitizer {

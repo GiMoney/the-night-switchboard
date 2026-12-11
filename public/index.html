@@ -1,240 +1,412 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>The Night Switchboard — Hotel Bellweather (1947)</title>
+    <title>DEAD SIGNAL — Live Co-Op Voice Thriller</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-badge" aria-hidden="true">☎</div>
+  <body class="state-standby">
+    <div class="scanline-overlay" aria-hidden="true"></div>
+
+    <!-- TOP HUD HEADER -->
+    <header class="hud-header">
+      <div class="brand-cluster">
+        <span class="signal-dot" id="signalDot"></span>
         <div>
-          <h1>THE NIGHT SWITCHBOARD</h1>
-          <p class="subtitle">Hotel Bellweather · 1:14 AM, November 14, 1947 · Case #501</p>
+          <h1 class="brand-title">DEAD SIGNAL</h1>
+          <p class="brand-sub">EMERGENCY RELAY TERMINAL · TWILIO CONVERSATION RELAY</p>
         </div>
       </div>
 
-      <div class="status-pills">
-        <span class="pill" id="pill-phone">Twilio Line: Not Configured</span>
-        <span class="pill" id="pill-llm">LLM: Loading…</span>
-        <span class="pill" id="pill-tts">TTS: Loading…</span>
-        <span class="pill pill-live" id="pill-sse">SSE: Connecting</span>
+      <div class="clock-cluster">
+        <div class="clock-box" id="clockBox">
+          <span class="clock-label">CONTAINMENT CLOCK</span>
+          <span class="clock-digits" id="countdownClock">04:00</span>
+          <span class="clock-penalty hidden" id="penaltyFlash">-0:30</span>
+        </div>
+        <div class="seed-pill">
+          <span class="muted">SEED</span>
+          <strong id="seedCodeDisplay">---</strong>
+        </div>
       </div>
 
-      <div class="case-switcher">
-        <label for="caller-select">Active Dossier</label>
-        <select id="caller-select"></select>
-        <button id="btn-reset-case" class="btn btn-ghost" title="Reset clues and memory for a clean demo take">
-          Reset Case
+      <div class="header-actions">
+        <div class="carrier-pill" id="carrierPill">STANDBY · READY</div>
+        <button id="openJudgeDrawerBtn" class="btn-ghost" type="button">
+          ⚙ Judge Tools
         </button>
       </div>
     </header>
 
-    <div class="readiness-bar" id="readiness-bar">
-      <span class="readiness-title">HACKATHON STATUS:</span>
-      <span class="readiness-item" id="ready-llm">Checking LLM…</span>
-      <span class="readiness-item" id="ready-twilio">Checking Twilio…</span>
-      <span class="readiness-item" id="ready-https">Checking Public URL…</span>
-      <span class="readiness-hint" id="ready-hint"></span>
-    </div>
+    <!-- BANNER ALERTS (BARGE-IN SAVE / HIJACK / ERRORS) -->
+    <div id="alertBanner" class="alert-banner hidden" role="status"></div>
 
-    <main class="layout">
-      <!-- LEFT COLUMN: Brass 1947 Switchboard, WebRTC Receiver, DTMF Keypad, Outbound Callback -->
-      <section class="panel switchboard-panel">
-        <div class="panel-header">
-          <h2>Cord Switchboard</h2>
-          <span class="badge-brass" id="active-line-badge">EXT 0 · MABEL</span>
-        </div>
-        <div class="voice-activity" id="voice-activity">
-          <span class="va-dot" id="va-dot"></span>
-          <span id="va-label">LINE IDLE — Pick up WebRTC Receiver or start Simulator</span>
-        </div>
+    <!-- MAIN 2-COLUMN TERMINAL WORKSPACE -->
+    <main class="terminal-grid">
+      <!-- LEFT COLUMN: LIVE COMMS CONSOLE & KEYPAD -->
+      <section class="panel comms-panel">
+        <!-- Mission Selector -->
+        <div class="mission-selector" id="missionSelector"></div>
 
-        <div class="extension-list" id="extension-list"></div>
-
-        <div class="divider"></div>
-
-        <div class="call-controls">
-          <h3>Live Voice Receiver</h3>
-          <div class="receiver-actions">
-            <button id="btn-webrtc-call" class="btn btn-brass">
-              Pick Up WebRTC Receiver
-            </button>
-            <button id="btn-webrtc-hangup" class="btn btn-danger" disabled>
-              Hang Up
-            </button>
-          </div>
-          <p class="helper-note" id="webrtc-status">
-            Checking Twilio Voice JS SDK readiness…
-          </p>
-
-          <div class="keypad-wrap">
-            <div class="keypad-header">
-              <span>Telephone Keypad (DTMF)</span>
-              <span class="dtmf-readout" id="dtmf-readout">Dial 0, 204, 312, 409, or 501</span>
+        <!-- Active Speaker & Waveform Unit -->
+        <div class="receiver-card" id="receiverCard">
+          <div class="receiver-top">
+            <div>
+              <span class="eyebrow" id="sectorTag">SECTOR 04 · INCOMING DISTRESS</span>
+              <h2 class="speaker-name" id="activeSpeakerName">Maya Chen</h2>
+              <p class="speaker-role" id="activeSpeakerRole">Field Archivist · Sub-Level 4</p>
             </div>
-            <div class="keypad" id="dtmf-keypad">
-              <button data-digit="1">1</button>
-              <button data-digit="2">2<span>ABC</span></button>
-              <button data-digit="3">3<span>DEF</span></button>
-              <button data-digit="4">4<span>GHI</span></button>
-              <button data-digit="5">5<span>JKL</span></button>
-              <button data-digit="6">6<span>MNO</span></button>
-              <button data-digit="7">7<span>PQRS</span></button>
-              <button data-digit="8">8<span>TUV</span></button>
-              <button data-digit="9">9<span>WXYZ</span></button>
-              <button data-digit="*">*</button>
-              <button data-digit="0">0<span>OPER</span></button>
-              <button data-digit="#">#</button>
+            <div class="voice-chip-stack">
+              <span class="lang-chip" id="activeLangChip">en-US</span>
+              <span class="actor-chip" id="activeActorChip">ElevenLabs v4</span>
             </div>
           </div>
+
+          <!-- Animated Real-Time Voice Activity Equalizer -->
+          <div class="waveform-shell" id="waveformShell">
+            <div class="waveform-bars" id="waveformBars" aria-hidden="true"></div>
+            <div class="waveform-caption">
+              <span id="activityLabel">PRESS ANSWER TO OPEN LIVE ELEVENLABS v4 VOICE CALL</span>
+              <span id="latencyBadge" class="muted"></span>
+            </div>
+          </div>
+
+          <!-- Live Vitals Strip -->
+          <div class="vitals-row">
+            <div class="vital-meter">
+              <div class="vital-head">
+                <span>SURVIVOR PANIC</span>
+                <strong id="panicValue">68%</strong>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill" id="panicFill" style="width: 68%"></div>
+              </div>
+            </div>
+            <div class="vital-stat">
+              <span class="vital-label">BARGE-IN SAVES</span>
+              <strong id="bargeInCount" class="accent-emerald">0</strong>
+            </div>
+            <div class="vital-stat">
+              <span class="vital-label">MISTAKES</span>
+              <strong id="mistakeCount" class="accent-amber">0</strong>
+            </div>
+          </div>
+
+          <!-- Hero Call Action Bar -->
+          <div class="call-actions">
+            <button id="primaryCallBtn" class="btn-call-primary" type="button">
+              <span class="call-pulse"></span>
+              <span id="primaryCallLabel">ANSWER INCOMING SIGNAL</span>
+            </button>
+            <button id="muteMicBtn" class="btn-secondary hidden" type="button">
+              Mute Mic
+            </button>
+            <button id="newSeedBtn" class="btn-secondary" type="button" title="Generate fresh procedural puzzle codes">
+              ↻ New Seed
+            </button>
+          </div>
+
+          <!-- Studio Voice Cast Audition Bar -->
+          <div class="audition-strip">
+            <span class="audition-label">AUDITION CAST (ELEVENLABS v4):</span>
+            <div class="audition-buttons" id="auditionButtons"></div>
+          </div>
         </div>
 
-        <div class="divider"></div>
+        <!-- Tactile DTMF Keypad + Live Radio Transcript Split -->
+        <div class="lower-comms">
+          <div class="keypad-card" id="keypadCard">
+            <div class="keypad-head">
+              <span class="eyebrow">DTMF RELAY KEYPAD</span>
+              <span class="keypad-lcd" id="keypadLcd">READY</span>
+            </div>
+            <div class="keypad-grid" id="keypadGrid">
+              <button class="dtmf-key" data-digit="1" type="button">1<span></span></button>
+              <button class="dtmf-key" data-digit="2" type="button">2<span>ABC</span></button>
+              <button class="dtmf-key" data-digit="3" type="button">3<span>DEF</span></button>
+              <button class="dtmf-key" data-digit="4" type="button">4<span>GHI</span></button>
+              <button class="dtmf-key" data-digit="5" type="button">5<span>JKL</span></button>
+              <button class="dtmf-key" data-digit="6" type="button">6<span>MNO</span></button>
+              <button class="dtmf-key" data-digit="7" type="button">7<span>PQRS</span></button>
+              <button class="dtmf-key" data-digit="8" type="button">8<span>TUV</span></button>
+              <button class="dtmf-key" data-digit="9" type="button">9<span>WXYZ</span></button>
+              <button class="dtmf-key key-star" data-digit="*" type="button" id="starKeyBtn">
+                *<span>JAM</span>
+              </button>
+              <button class="dtmf-key" data-digit="0" type="button">0<span>OPER</span></button>
+              <button class="dtmf-key key-pound" data-digit="#" type="button" id="poundKeyBtn">
+                #<span>SEND</span>
+              </button>
+            </div>
+            <p class="keypad-hint" id="keypadHint">
+              Stage 2: Punch 3 cipher digits + <strong>#</strong> · Hijack: Smash <strong>*</strong>
+            </p>
+          </div>
 
-        <div class="outbound-card">
-          <h3>Outbound Informant Callback</h3>
-          <p class="helper-note">
-            Trigger a real Twilio outbound call—the anonymous night bellhop calls your phone with a whispered lead.
-          </p>
-          <form id="outbound-form" class="outbound-form">
-            <input
-              id="outbound-phone"
-              type="tel"
-              placeholder="+14155550199"
-              autocomplete="tel"
-              required
-            />
-            <input
-              id="outbound-pin"
-              type="password"
-              placeholder="Demo PIN (if enabled)"
-              class="hidden"
-            />
-            <button type="submit" class="btn btn-outline" id="btn-outbound-call">
-              Ring My Phone
-            </button>
-          </form>
-          <p class="helper-note" id="outbound-status"></p>
+          <div class="transcript-card">
+            <div class="transcript-head">
+              <span class="eyebrow">LIVE COMMS TRANSCRIPT</span>
+              <span class="muted" id="callModeLabel">WebRTC Voice</span>
+            </div>
+            <div class="transcript-log" id="transcriptLog">
+              <div class="empty-log">
+                <strong>You have the manual. They have the eyes.</strong>
+                <p>
+                  Click <strong>ANSWER INCOMING SIGNAL</strong> to open a live Twilio
+                  Conversation Relay call. Listen closely, interrupt before they touch
+                  the wrong wire, and use your schematics + keypad to get them out alive.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- CENTER COLUMN: Detective's Evidence Corkboard, Contradictions & Live Transcript -->
-      <section class="panel caseboard-panel">
-        <div class="panel-header">
-          <h2>Detective's Case Board</h2>
-          <div class="progress-chips">
-            <span class="chip" id="chip-clues">0 / 8 Clues</span>
-            <span class="chip chip-red" id="chip-lies">0 Lies Exposed</span>
-            <span class="chip chip-gold" id="chip-calls">Visit #0</span>
+      <!-- RIGHT COLUMN: ASYMMETRIC EMERGENCY OVERRIDE MANUAL -->
+      <section class="panel manual-panel">
+        <div class="manual-header">
+          <div>
+            <span class="eyebrow">ASYMMETRIC OPERATOR MANUAL · EYES ONLY</span>
+            <h2 class="manual-title">EMERGENCY OVERRIDE SCHEMATICS</h2>
+          </div>
+          <div class="stage-stepper" id="stageStepper">
+            <div class="step-pill active" data-step="1"><span>1</span> BREAKER</div>
+            <div class="step-pill" data-step="2"><span>2</span> DOOR</div>
+            <div class="step-pill" data-step="3"><span>3</span> AIRLOCK</div>
           </div>
         </div>
 
-        <div id="verdict-banner" class="verdict-banner hidden"></div>
+        <!-- Manual Section Tabs -->
+        <div class="manual-tabs" role="tablist">
+          <button class="manual-tab active" data-tab="stage1" type="button">
+            01 · BREAKER TABLE
+          </button>
+          <button class="manual-tab" data-tab="stage2" type="button">
+            02 · DOOR CIPHER
+          </button>
+          <button class="manual-tab" data-tab="stage3" type="button">
+            03 · JAM &amp; FRENCH AIRLOCK
+          </button>
+        </div>
 
-        <div class="section-label">Evidence Pins (Updated Live via Tool Calls)</div>
-        <div class="clue-grid" id="clue-grid"></div>
-
-        <div class="section-label">Exposed Alibi Contradictions</div>
-        <div class="contradictions-list" id="contradictions-list">
-          <div class="empty-note">
-            Catch a suspect lying against Mabel's switchboard log or Penthouse 501 forensics to crack their alibi.
+        <!-- TAB 01: BREAKER SCHEMATICS -->
+        <div class="manual-pane active" id="pane-stage1">
+          <p class="manual-lead">
+            Ask the survivor for their <strong>voltage gauge</strong> and
+            <strong>signal pattern</strong>, then tell them by voice which colored
+            conduit to cut.
+          </p>
+          <div class="breaker-table" id="breakerTable"></div>
+          <div class="pro-tip">
+            <strong>⚡ BARGE-IN BONUS:</strong> The survivor starts reaching for the
+            wrong wire in panic. <strong>Interrupt them mid-sentence</strong>
+            (<em>"Wait—stop!"</em>) to trigger real Twilio barge-in and score a
+            <strong>Barge-In Save</strong>!
           </div>
         </div>
 
-        <div class="section-label">Live Wire Transcript</div>
-        <div class="transcript-box" id="transcript-box">
-          <div class="empty-note">
-            Dial your Twilio number, pick up the WebRTC receiver, or start the Protocol Simulator on the right.
-          </div>
-        </div>
-      </section>
-
-      <!-- RIGHT COLUMN: Zero-Cost Conversation Relay Protocol Simulator & Live Telemetry -->
-      <section class="panel telemetry-panel">
-        <div class="panel-header">
-          <h2>Conversation Relay Inspector</h2>
-          <span class="badge-mono" id="sim-status">SIM: IDLE</span>
-        </div>
-
-        <div class="simulator-box" id="simulator-box">
-          <div class="sim-toolbar">
-            <button id="btn-sim-connect" class="btn btn-brass btn-sm">Start Simulator Call</button>
-            <button id="btn-sim-mic" class="btn btn-outline btn-sm" disabled title="Speak with your microphone (Web Speech API)">
-              🎤 Talk
-            </button>
-            <button id="btn-sim-interrupt" class="btn btn-danger btn-sm" disabled>
-              ⚡ Barge-In
-            </button>
-            <button id="btn-sim-reconnect" class="btn btn-ghost btn-sm" disabled>
-              ↻ Reconnect
-            </button>
-            <label class="toggle-inline" title="Uses your computer's built-in robotic TTS only for text simulator testing. For real ElevenLabs v4 human character voices, use Pick Up WebRTC Receiver on the left.">
-              <input type="checkbox" id="sim-speak-audio" />
-              <span>Local TTS</span>
-            </label>
-          </div>
-
-          <form id="sim-prompt-form" class="sim-input-row">
-            <select id="sim-lang" title="Simulated Deepgram STT detected language">
-              <option value="en-US">en-US</option>
-              <option value="fr-FR">fr-FR</option>
-            </select>
-            <input
-              id="sim-prompt-input"
-              type="text"
-              placeholder="Click Start Simulator Call, then speak (🎤) or type here…"
-              disabled
-            />
-            <button type="submit" class="btn btn-brass btn-sm" id="btn-sim-send" disabled>
-              Send
-            </button>
-          </form>
-
-          <div class="quick-prompts" id="quick-prompts">
-            <button type="button" data-prompt="Mabel, read me tonight's switchboard call log." data-lang="en-US">
-              1. Switchboard Log
-            </button>
-            <button type="button" data-dtmf="312">
-              2. Dial 312 (Clara)
-            </button>
-            <button type="button" data-prompt="Bonsoir Clara! Parlez-moi du docteur Croft et de son secret." data-lang="fr-FR">
-              3. Ask Clara in French
-            </button>
-            <button type="button" data-dtmf="409">
-              4. Dial 409 (Dr. Croft)
-            </button>
-            <button type="button" data-prompt="Mabel's log proves you called 501 at 11:40, Doctor—you lied!" data-lang="en-US">
-              5. Catch Croft Lying
-            </button>
-            <button type="button" data-dtmf="501">
-              6. Dial 501 (Sgt. Hale)
-            </button>
-            <button type="button" data-prompt="Sergeant, inspect the service door latch right now." data-lang="en-US">
-              7. Inspect Service Door
-            </button>
-            <button type="button" data-prompt="Sergeant, arrest Doctor Croft in 409—he drugged Arthur for his forty thousand dollar IOU!" data-lang="en-US">
-              8. Accuse Dr. Croft
-            </button>
-          </div>
-
-          <div class="sim-stream-preview" id="sim-stream-preview">
-            <span class="mono-label">LAST WS OUTBOUND:</span>
-            <span id="sim-last-frame">Waiting for call…</span>
+        <!-- TAB 02: BLAST DOOR CIPHER -->
+        <div class="manual-pane" id="pane-stage2">
+          <p class="manual-lead">
+            Listen for the <strong>Sector Letter (A, B, or C)</strong> and the
+            <strong>3 stamped digits</strong> on the door plate. Transform the digits
+            below and punch them + <strong>#</strong> on the keypad (or read them aloud).
+          </p>
+          <div class="cipher-grid" id="cipherGrid"></div>
+          <div class="pro-tip">
+            <strong>🔒 TIP:</strong> Press <strong>#</strong> right after your 3rd
+            digit for instant hydraulic lock release — or read the 3 transformed digits
+            clearly over voice.
           </div>
         </div>
 
-        <div class="divider"></div>
+        <!-- TAB 03: HIJACK COUNTERMEASURE & FRENCH AIRLOCK -->
+        <div class="manual-pane" id="pane-stage3">
+          <div class="hijack-box" id="hijackBox">
+            <div class="hijack-badge">COUNTERMEASURE · SIGNAL HIJACK</div>
+            <h3>IF DIRECTOR VANCE HIJACKS THE LINE</h3>
+            <p>
+              Smash <strong>[ * ]</strong> on the keypad — or say
+              <strong>"Jam signal / Reroute!"</strong> — to break his British carrier
+              override and route straight into the French Schneider airlock.
+            </p>
+          </div>
 
-        <div class="section-label">Live Twilio Protocol Telemetry</div>
-        <div class="telemetry-feed" id="telemetry-feed"></div>
+          <div class="french-card" id="frenchCard">
+            <span class="eyebrow">ACTIVE SEED · SCHNEIDER FRENCH VOICEPRINT</span>
+            <p class="manual-lead">
+              When Colette answers in French (<code>fr-FR</code>), speak this emergency
+              override word aloud:
+            </p>
+            <div class="french-word-display">
+              <div class="french-word" id="frenchPassphrase">OUVRIR</div>
+              <div class="french-meta">
+                <span>Pronounce: <strong id="frenchPhonetic">oo-VREER</strong></span>
+                <span>Meaning: <strong id="frenchMeaning">OPEN</strong></span>
+              </div>
+            </div>
+            <div class="french-backup">
+              Noisy mic backup: dial <strong>*9#</strong> on your DTMF keypad to force
+              the auxiliary lock.
+            </div>
+          </div>
+        </div>
+
+        <!-- Operator Stats & Fastest Rescues Leaderboard -->
+        <div class="record-card">
+          <div class="record-head">
+            <span class="eyebrow">OPERATOR RECORD · CROSS-CALL SQLITE MEMORY</span>
+            <span class="muted" id="operatorIdLabel">operator_web</span>
+          </div>
+          <div class="record-stats">
+            <div class="stat-tile">
+              <span class="stat-num" id="statRescues">0</span>
+              <span class="stat-lbl">RESCUES</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-num" id="statStreak">0</span>
+              <span class="stat-lbl">STREAK</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-num" id="statBest">--</span>
+              <span class="stat-lbl">BEST TIME LEFT</span>
+            </div>
+          </div>
+          <div class="leaderboard-wrap">
+            <div class="leaderboard-title">FASTEST ESCAPES</div>
+            <div class="leaderboard-list" id="leaderboardList">
+              <div class="muted small">No escapes logged yet — be the first S-Rank operator.</div>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
-    <!-- Local bundled Twilio Voice JS SDK (deferred so UI renders immediately) -->
-    <script defer src="/vendor/twilio.min.js"></script>
-    <script type="module" src="/app.js"></script>
+    <!-- CINEMATIC DEBRIEF MODAL (ON ESCAPE OR SIGNAL LOST) -->
+    <div id="debriefModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="debrief-card">
+        <span class="eyebrow" id="debriefTag">EXTRACTION CONFIRMED</span>
+        <div class="debrief-rank" id="debriefRank">S</div>
+        <h2 id="debriefTitle">SURVIVOR ESCAPED</h2>
+        <p id="debriefSummary" class="debrief-copy"></p>
+        <div class="debrief-metrics">
+          <div><span>TIME LEFT</span><strong id="debriefTime">00:00</strong></div>
+          <div><span>BARGE-IN SAVES</span><strong id="debriefBarge">0</strong></div>
+          <div><span>MISTAKES</span><strong id="debriefMistakes">0</strong></div>
+          <div><span>SEED</span><strong id="debriefSeed">---</strong></div>
+        </div>
+        <div class="debrief-actions">
+          <button id="nextMissionBtn" class="btn-call-primary" type="button">
+            PLAY NEXT SECTOR
+          </button>
+          <button id="closeDebriefBtn" class="btn-secondary" type="button">
+            Close Debrief
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- COLLAPSIBLE JUDGE TOOLS DRAWER (KEEPS MAIN GAME UI 100% CLEAN) -->
+    <aside id="judgeDrawer" class="judge-drawer hidden" aria-label="Judge & Developer Tools">
+      <div class="drawer-header">
+        <div>
+          <span class="eyebrow">TWILIO HACKATHON INSPECTOR</span>
+          <h3>Judge &amp; Protocol Tools</h3>
+        </div>
+        <button id="closeJudgeDrawerBtn" class="btn-ghost" type="button">✕ Close</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Stack Status -->
+        <div class="drawer-section">
+          <h4>Live Twilio Voice Stack</h4>
+          <div class="stack-pills" id="stackPills"></div>
+          <p class="small muted" id="pstnPhoneLine"></p>
+        </div>
+
+        <!-- Outbound Real Phone Call Trigger -->
+        <div class="drawer-section">
+          <h4>Call Your Real Phone (Twilio Outbound)</h4>
+          <p class="small muted">
+            Trigger an outbound Twilio call directly to a real mobile number using the
+            selected sector.
+          </p>
+          <div class="inline-form">
+            <input
+              id="outboundPhoneInput"
+              type="tel"
+              placeholder="+14155550199"
+              autocomplete="tel"
+            />
+            <input
+              id="outboundPinInput"
+              type="password"
+              placeholder="PIN (if set)"
+              class="hidden"
+            />
+            <button id="outboundCallBtn" class="btn-secondary" type="button">
+              Call Me
+            </button>
+          </div>
+          <div id="outboundStatus" class="small muted"></div>
+        </div>
+
+        <!-- Protocol Simulator Fallback (No Browser Robotic TTS!) -->
+        <div class="drawer-section">
+          <h4>Text / Protocol Simulator (No Mic Needed)</h4>
+          <p class="small muted">
+            Connects over <code>/ws/simulator</code> using exact Twilio Conversation
+            Relay JSON frames (setup, prompt, interrupt, dtmf, config, play).
+          </p>
+          <div class="sim-controls">
+            <button id="simConnectBtn" class="btn-secondary" type="button">
+              Connect Text Simulator
+            </button>
+            <button id="simInterruptBtn" class="btn-ghost" type="button" disabled>
+              Simulate Barge-In
+            </button>
+            <button id="simReconnectBtn" class="btn-ghost" type="button" disabled>
+              Test Reconnect
+            </button>
+          </div>
+          <form id="simForm" class="inline-form">
+            <input
+              id="simTextInput"
+              type="text"
+              placeholder="Type spoken command (e.g. 'Cut cobalt!', 'Ouvrir')"
+              disabled
+            />
+            <button id="simSendBtn" class="btn-secondary" type="submit" disabled>
+              Send
+            </button>
+          </form>
+        </div>
+
+        <!-- Live Twilio Telemetry Feed -->
+        <div class="drawer-section">
+          <div class="section-row">
+            <h4>Live Conversation Relay Telemetry</h4>
+            <span class="small muted" id="sseStatusLabel">SSE: Connecting</span>
+          </div>
+          <div class="telemetry-list" id="telemetryList"></div>
+        </div>
+
+        <div class="drawer-section">
+          <button id="wipeOperatorBtn" class="btn-danger-outline" type="button">
+            Reset All Operator Stats
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <script src="/vendor/twilio.min.js"></script>
+    <script src="/app.js"></script>
   </body>
 </html>

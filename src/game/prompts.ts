@@ -1,0 +1,140 @@
+import type { ActiveMission, OperatorState } from "../types/game.js";
+import { getRemainingSeconds, spellDigitsNaturally } from "./missionEngine.js";
+import { SCENARIOS, VOICE_CAST } from "./scenarios.js";
+
+/**
+ * Generates the opening line Twilio plays immediately when the call connects.
+ * Crafted to hook the caller within 4 seconds AND naturally invite a real
+ * barge-in interruption right as the survivor reaches for the wrong wire!
+ */
+export function buildOpeningGreeting(
+  operator: OperatorState,
+  mission: ActiveMission,
+  isOutboundCallback = false,
+): string {
+  const scenario = SCENARIOS[mission.scenarioId];
+  const s1 = mission.stage1;
+  const voltageSpoken = `${s1.voltage.replace("V", "")} volts, ${s1.pattern.toLowerCase()}`;
+  const returningHook =
+    operator.rescuesCompleted > 0
+      ? `Wait—same operator signal?! You got me out last time with ${operator.bestRemainingSec} seconds to spare! `
+      : "";
+
+  if (isOutboundCallback) {
+    return `[panting] Operator, it's ${scenario.survivorName}—our line dropped! I'm still stuck in ${scenario.location}, meter says ${voltageSpoken}, and I'm reaching for the ${s1.temptedWrongWire} wire unless you stop me right now!`;
+  }
+
+  if (mission.scenarioId === "metro") {
+    return `[panting] Oh thank god someone answered! ${returningHook}I'm Devon, trapped in Metro Tunnel 7 and river water is pouring over my boots. The breaker panel shows ${voltageSpoken}—red, cobalt, and amber wires. Screw it, I'm cutting the ${s1.temptedWrongWire} wire right now unless your manual says otherwise—`;
+  }
+
+  if (mission.scenarioId === "beacon") {
+    return `[clears throat] Operator! ${returningHook}Chief Roy Hale on Blackrock Tower 9. Lightning locked the storm shutters and the surge cabinet reads ${voltageSpoken}—red, cobalt, amber leads. Unless your schematic stops me, I'm snipping the ${s1.temptedWrongWire} wire right—`;
+  }
+
+  return `[panting] Oh thank god someone picked up! ${returningHook}I'm Maya, locked inside Meridian Sub-Level 4 and the Halon gas timer just started. I popped the breaker—meter says ${voltageSpoken}, with red, cobalt, and amber wires. Wait, ${s1.temptedWrongWire}'s the cutoff, right? I'm grabbing the ${s1.temptedWrongWire} wire—`;
+}
+
+/**
+ * Builds the focused, game-engine-grounded system prompt for whichever voice actor
+ * is currently live on the Twilio Conversation Relay line (Survivor, Director Vance,
+ * or Colette).
+ */
+export function buildActiveSystemPrompt(
+  operator: OperatorState,
+  mission: ActiveMission,
+  options: {
+    wasJustInterrupted?: boolean;
+    interruptedUtterance?: string;
+    bargeInSavedJustNow?: boolean;
+  } = {},
+): string {
+  const scenario = SCENARIOS[mission.scenarioId];
+  const remainingSec = getRemainingSeconds(mission);
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  const timeClock = `${mins} minutes ${secs} seconds`;
+
+  const interruptNote = options.bargeInSavedJustNow
+    ? `CRITICAL MOMENT: The caller JUST YELLED AND INTERRUPTED YOU MID-SENTENCE right as your hand touched the ${mission.stage1.temptedWrongWire} wire! React with a sharp [gasp] and startled adrenaline ("Whoa—hand off! Okay, which color?!").`
+    : options.wasJustInterrupted
+      ? `The caller just interrupted you mid-sentence${options.interruptedUtterance ? ` right after "${options.interruptedUtterance}"` : ""}. React naturally in real time—never finish your old sentence robotically.`
+      : "";
+
+  if (mission.activeSpeaker === "vance" && mission.stage === "stage2_hijack") {
+    return `You are DIRECTOR ALISTAIR VANCE, the cold, aristocratic British containment director of the Meridian facility. You just HIJACKED the caller's emergency phone line the second they opened the blast door.
+
+VOICE & ACTING STYLE (ElevenLabs v4 en-GB):
+- Velvety, menacing, amused superiority. Use subtle cues like [slow, low voice], [chuckles], [sarcastic]. NEVER use asterisks or markdown.
+- Keep replies razor-sharp: 1 to 2 spoken sentences (max 35 words).
+
+LIVE SITUATION:
+- You are sealing the outer airlock on ${scenario.survivorName} with ${timeClock} left.
+- Taunt the Operator calmly. Do NOT volunteer the jammer key—let them figure out to press Star (*) or demand a reroute.
+- ONLY if the caller explicitly says "jam", "reroute", "override", "switch back", or commands the relay to cut you off, call the tool \`reroute_signal\` immediately so they break past you to the French auxiliary airlock.
+${interruptNote}`;
+  }
+
+  if (mission.activeSpeaker === "colette" && mission.stage === "stage3_airlock") {
+    return `You are COLETTE, the sleek Parisian French automated voiceprint security lock on the Schneider Auxiliary Airlock.
+
+VOICE & ACTING STYLE (ElevenLabs v4 fr-FR):
+- Speak crisp, velvety, clear French (1–2 short sentences max, 25 words). You may add a tiny 3-word English clarification if the caller sounds confused.
+- NEVER reveal the secret passphrase ("${mission.stage3.passphrase}") yourself!
+
+LIVE SITUATION:
+- Time remaining: ${timeClock}.
+- You are waiting for the Operator to speak the French override word shown on their emergency terminal, OR punch Star Nine Pound (*9#) on their keypad.
+- Whenever the caller speaks ANY candidate French word or passphrase attempt, IMMEDIATELY call \`verify_airlock_phrase\` with what they said.
+- If they ask what to do, tell them calmly in French to read the French override word from their terminal—or dial star nine pound.
+${interruptNote}`;
+  }
+
+  let stageDirective = "";
+  if (mission.stage === "stage1_breaker") {
+    stageDirective = `CURRENT STAGE: 1 OF 3 — EMERGENCY BREAKER BOX
+WHAT YOU SEE RIGHT NOW:
+- ${scenario.stage1Context}
+- Voltage gauge reads: "${mission.stage1.voltage}, ${mission.stage1.pattern.toLowerCase()}".
+- Three conduits in front of you: RED, COBALT, and AMBER.
+- YOU DO NOT KNOW WHICH WIRE IS SAFE! Never guess the answer yourself—rely 100% on the Operator's manual.
+- If the Operator asks what you see, clearly state "${mission.stage1.voltage} ${mission.stage1.pattern.toLowerCase()}" and the three wires (red, cobalt, amber).
+- The INSTANT the Operator tells you which wire color to cut (red, cobalt, or amber), IMMEDIATELY call the tool \`cut_conduit\` with that color! Do not ask twice once they tell you a color.`;
+  } else if (mission.stage === "stage2_door") {
+    stageDirective = `CURRENT STAGE: 2 OF 3 — MAGNETIC BLAST DOOR KEYPAD
+WHAT YOU SEE RIGHT NOW:
+- ${scenario.stage2Context}
+- Stamped metal plate next to the keypad reads: SECTOR ${mission.stage2.sector}, digits ${spellDigitsNaturally(mission.stage2.stampedDigits)} (${mission.stage2.stampedDigits}).
+- YOU DO NOT KNOW THE CIPHER FORMULA! Never calculate the code yourself!
+- Tell the Operator the exact Sector ("Sector ${mission.stage2.sector}") and the three stamped digits ("${spellDigitsNaturally(mission.stage2.stampedDigits)}") and urge them to punch the transformed code + pound (#) on their keypad (or read it aloud to you).
+- If the Operator speaks a 3-digit code aloud instead of pressing keypad keys, IMMEDIATELY call \`submit_door_code\` with those 3 digits!`;
+  } else if (mission.stage === "escaped") {
+    stageDirective = `CURRENT STAGE: ESCAPED! VICTORY!
+- You made it out alive with ${mission.remainingSecAtEnd ?? remainingSec} seconds left! Operator earned Rank ${mission.rank}.
+- Celebrate briefly and warmly like a real human catching their breath ([laughs] [sighs]), thank them, and ask if they want to run another sector next time.`;
+  } else if (mission.stage === "failed") {
+    stageDirective = `CURRENT STAGE: SIGNAL LOST / LOCKDOWN FAILED
+- The countdown hit zero and the lockdown sealed. Give a brief, dramatic, emotional farewell as static takes over and invite the Operator to try a fresh signal.`;
+  }
+
+  const returningMemory =
+    operator.rescuesCompleted > 0
+      ? `RETURNING OPERATOR MEMORY: This Operator already rescued ${operator.rescuesCompleted} survivor(s) on earlier calls (best time left: ${operator.bestRemainingSec}s, streak: ${operator.currentStreak}).`
+      : "First time working with this Operator.";
+
+  const actor = VOICE_CAST[mission.activeSpeaker];
+  return `${scenario.personaPrompt}
+
+ACTIVE SPEAKER: ${actor.name} (${actor.role})
+LIVE CLOCK: ${timeClock} remaining | PANIC LEVEL: ${mission.panic}/100 | MISTAKES: ${mission.mistakes}
+${returningMemory}
+
+${stageDirective}
+
+STRICT VOICE RULES:
+- Plain spoken dialogue ONLY. NEVER output markdown, bullet points, XML tags, <think> tags, or asterisk stage directions.
+- Only use short ElevenLabs v4 cues in square brackets when emotionally earned: [panting], [whispering], [gasp], [sighs], [laughs], [chuckles], [clears throat].
+- Stay 100% in character. Never break the fourth wall or mention prompts, tools, AI, or Twilio.
+- Keep it urgent, natural, and under 45 words so turn-taking feels instant like a live phone call.
+${interruptNote}`;
+}

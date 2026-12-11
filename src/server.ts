@@ -3,24 +3,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import { WebSocketServer } from "ws";
-import { buildPatchRingWav, buildSwitchClickWav } from "./audio/synthWav.js";
-import { VOICE_CAST_METADATA, type AppConfig } from "./config.js";
-import { SwitchboardEventBus } from "./events/eventBus.js";
-import type { LlmAdapter } from "./llm/types.js";
-import type { SwitchboardStore } from "./storage/store.js";
+import { buildAllSfxBuffers, type SfxName } from "./audio/synthWav.js";
+import type { AppConfig } from "./config.js";
+import { DeadSignalEventBus } from "./events/eventBus.js";
+import { BREAKER_RULES, CIPHER_RULES } from "./game/missionEngine.js";
 import {
-  CASE_TITLE,
-  CHARACTERS,
-  CLUES,
-  HOTEL_NAME,
-  isValidExtension,
-  SETTING_TIMESTAMP,
-  SWITCHBOARD_LOG,
-} from "./story/caseData.js";
+  APP_SUBTITLE,
+  APP_TITLE,
+  isValidScenario,
+  SCENARIOS,
+  VOICE_CAST,
+} from "./game/scenarios.js";
+import type { LlmAdapter } from "./llm/types.js";
+import type { DeadSignalStore } from "./storage/store.js";
 import {
   createVoiceAccessToken,
   getTwilioCapabilities,
-  triggerOutboundInformantCall,
+  triggerOutboundEmergencyCall,
 } from "./twilio/client.js";
 import { ConversationRelaySession } from "./twilio/relaySession.js";
 import {
@@ -28,8 +27,12 @@ import {
   validateTwilioHttpRequest,
   validateTwilioWebSocketUpgrade,
 } from "./twilio/security.js";
-import { buildConnectActionTwiml, buildConversationRelayTwiml } from "./twilio/twiml.js";
-import type { EntryMode, ExtensionId } from "./types/game.js";
+import {
+  buildConnectActionTwiml,
+  buildConversationRelayTwiml,
+  resolveRequestedScenario,
+} from "./twilio/twiml.js";
+import type { EntryMode, OperatorState, ScenarioId } from "./types/game.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -40,52 +43,71 @@ const VOICE_SDK_PATH = path.resolve(
 
 export interface ServerDeps {
   config: AppConfig;
-  store: SwitchboardStore;
+  store: DeadSignalStore;
   llm: LlmAdapter;
-  eventBus?: SwitchboardEventBus;
+  eventBus?: DeadSignalEventBus;
   silenceTimeoutMs?: number;
 }
 
-export interface SwitchboardServer {
+export interface DeadSignalServer {
   app: Express;
   httpServer: http.Server;
   wss: WebSocketServer;
-  eventBus: SwitchboardEventBus;
+  eventBus: DeadSignalEventBus;
   close: () => Promise<void>;
 }
 
-export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
+/**
+ * Redacts unsolved Stage 1/2 answers from browser payloads so the asymmetric
+ * manual stays genuinely spoiler-free until each stage clears.
+ */
+function sanitizeOperatorForClient(state: OperatorState): OperatorState {
+  const m = state.activeMission;
+  return {
+    ...state,
+    activeMission: {
+      ...m,
+      stage1: {
+        ...m.stage1,
+        correctWire: m.stage1.solved || m.endedAtMs ? m.stage1.correctWire : ("red" as const),
+      },
+      stage2: {
+        ...m.stage2,
+        expectedCode: m.stage2.solved || m.endedAtMs ? m.stage2.expectedCode : "•••",
+      },
+    },
+  };
+}
+
+export function createDeadSignalServer(deps: ServerDeps): DeadSignalServer {
   const { config, store, llm } = deps;
-  const eventBus = deps.eventBus ?? new SwitchboardEventBus();
+  const eventBus = deps.eventBus ?? new DeadSignalEventBus();
   const app = express();
 
-  // Reverse proxies (ngrok, Render, Fly.io) forward TLS termination headers.
   app.set("trust proxy", true);
   app.use(express.urlencoded({ extended: false }));
   app.use(express.json({ limit: "256kb" }));
 
-  // Pre-synthesize original vintage switchboard WAV effects once at startup.
-  const patchRingWav = buildPatchRingWav();
-  const switchClickWav = buildSwitchClickWav();
-
+  // Pre-synthesize all 6 original cinematic phone SFX WAV buffers once at startup.
+  const sfxBuffers = buildAllSfxBuffers();
   const activeSessions = new Set<ConversationRelaySession>();
   const startedAt = new Date().toISOString();
 
-  // --- Static assets & bundled Twilio Voice JS SDK ---
+  // --- Bundled Twilio Voice JS SDK & Synthesized Game SFX ---
   app.get("/vendor/twilio.min.js", (_req, res) => {
     res.sendFile(VOICE_SDK_PATH);
   });
 
-  app.get("/audio/patch-ring.wav", (_req, res) => {
+  app.get("/audio/:name.wav", (req, res) => {
+    const name = req.params.name as SfxName;
+    const buf = sfxBuffers[name];
+    if (!buf) {
+      res.status(404).type("text/plain").send("Unknown audio asset.");
+      return;
+    }
     res.setHeader("Content-Type", "audio/wav");
     res.setHeader("Cache-Control", "public, max-age=86400");
-    res.send(patchRingWav);
-  });
-
-  app.get("/audio/click.wav", (_req, res) => {
-    res.setHeader("Content-Type", "audio/wav");
-    res.setHeader("Cache-Control", "public, max-age=86400");
-    res.send(switchClickWav);
+    res.send(buf);
   });
 
   app.use(express.static(PUBLIC_DIR));
@@ -94,7 +116,8 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
   app.get("/health", (_req, res) => {
     res.json({
       ok: true,
-      service: "the-night-switchboard",
+      service: "dead-signal",
+      title: APP_TITLE,
       startedAt,
       llm: { provider: llm.providerName, model: llm.modelName },
       ttsProvider: config.voices.provider,
@@ -104,7 +127,7 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
     });
   });
 
-  // --- Twilio Voice TwiML Webhook (PSTN Inbound, WebRTC TwiML App, & Outbound Callbacks) ---
+  // --- Twilio Voice TwiML Webhook (PSTN Inbound, WebRTC TwiML App, & Outbound) ---
   app.all("/twiml", (req, res) => {
     if (!validateTwilioHttpRequest(req, config)) {
       res.status(403).type("text/plain").send("Invalid Twilio signature.");
@@ -116,32 +139,34 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
 
     const rawFrom = String(body.From ?? query.From ?? "").trim();
     const rawCallerKey = String(
-      body.callerKey ?? query.callerKey ?? rawFrom ?? "detective_guest",
+      body.callerKey ?? query.callerKey ?? rawFrom ?? "operator_web",
     )
       .replace(/^client:/i, "")
       .trim();
-    const callerKey = rawCallerKey || "detective_guest";
+    const callerKey = rawCallerKey || "operator_web";
 
     const rawEntryMode = String(body.entryMode ?? query.entryMode ?? "").trim();
     const entryMode: EntryMode =
-      rawEntryMode === "outbound-tip"
-        ? "outbound-tip"
+      rawEntryMode === "outbound-callback"
+        ? "outbound-callback"
         : rawEntryMode === "webrtc" || rawFrom.toLowerCase().startsWith("client:")
           ? "webrtc"
           : "inbound";
 
-    const rawExt = String(body.startingExtension ?? query.startingExtension ?? "0").trim();
-    const startingExtension: ExtensionId = isValidExtension(rawExt) ? rawExt : "0";
-    const clueHint = String(body.clueHint ?? query.clueHint ?? "").trim() || undefined;
+    const scenarioId = resolveRequestedScenario(body.scenarioId ?? query.scenarioId);
 
-    const caseState = store.getOrCreateCase(callerKey, false);
+    // Start a fresh procedural mission for this live call (preserving operator's cross-call record!)
+    const operator = store.startFreshMission(callerKey, scenarioId, {
+      incrementCallCount: false,
+    });
+    eventBus.emitOperatorState(operator);
+
     const xml = buildConversationRelayTwiml({
       config,
       callerKey,
-      caseState,
+      operator,
+      mission: operator.activeMission,
       entryMode,
-      startingExtension,
-      clueHint,
     });
 
     res.status(200).type("text/xml").send(xml);
@@ -159,13 +184,13 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
     res.status(200).type("text/xml").send(xml);
   });
 
-  // --- WebRTC Voice Token Endpoint (Twilio Voice JS SDK) ---
+  // --- WebRTC Voice Access Token (Twilio Voice JS SDK) ---
   app.post("/api/voice-token", (req, res) => {
     const caps = getTwilioCapabilities(config);
     if (!caps.webrtcConfigured) {
       res.status(503).json({
         error:
-          "Twilio WebRTC Voice SDK is not configured yet. Set TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_TWIML_APP_SID—or use the built-in Protocol Simulator.",
+          "Twilio WebRTC Voice SDK is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_TWIML_APP_SID.",
       });
       return;
     }
@@ -173,7 +198,7 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
     const requestedIdentity =
       typeof req.body?.identity === "string" && req.body.identity.trim()
         ? req.body.identity.trim()
-        : `detective_${Math.random().toString(36).slice(2, 8)}`;
+        : `operator_${Math.random().toString(36).slice(2, 8)}`;
 
     try {
       const issued = createVoiceAccessToken(requestedIdentity, config);
@@ -185,13 +210,13 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
     }
   });
 
-  // --- Outbound Informant Callback Trigger (with Anti-Fraud Guardrails) ---
+  // --- Outbound Emergency Call Trigger (Anti-Fraud Guarded) ---
   app.post("/api/outbound-call", async (req, res) => {
     const caps = getTwilioCapabilities(config);
     if (!caps.pstnConfigured) {
       res.status(503).json({
         error:
-          "Twilio PSTN credentials are not configured yet. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER in .env.",
+          "Outbound PSTN calls require TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER.",
       });
       return;
     }
@@ -204,171 +229,228 @@ export function createSwitchboardServer(deps: ServerDeps): SwitchboardServer {
       }
     }
 
-    const rawPhone = String(req.body?.phoneNumber ?? "").trim();
-    const validation = validateOutboundDestination(rawPhone, config);
+    const toRaw = String(req.body?.to ?? "").trim();
+    const scenarioId = resolveRequestedScenario(
+      typeof req.body?.scenarioId === "string" ? req.body.scenarioId : undefined,
+    );
+
+    const validation = validateOutboundDestination(toRaw, config);
     if (!validation.valid || !validation.normalized) {
-      res.status(400).json({ error: validation.error || "Invalid phone number." });
+      res.status(400).json({ error: validation.error || "Invalid destination number." });
       return;
     }
 
-    const rate = store.checkAndRecordOutboundRateLimit(
+    const limit = store.checkAndRecordOutboundRateLimit(
       validation.normalized,
       config.maxOutboundPerNumberPerDay,
     );
-    if (!rate.allowed) {
+    if (!limit.allowed) {
       res.status(429).json({
-        error: `Daily outbound limit reached (${config.maxOutboundPerNumberPerDay} calls per 24h for this number) to protect hackathon credits.`,
+        error: `Daily outbound cap (${config.maxOutboundPerNumberPerDay} calls / 24h) reached for ${validation.normalized}.`,
       });
       return;
     }
 
-    const clueHint =
-      typeof req.body?.clueHint === "string" && req.body.clueHint.trim()
-        ? req.body.clueHint.trim()
-        : "check Mabel's eleven forty switchboard log—Doctor Croft in room four oh nine is lying";
-
     try {
-      const call = await triggerOutboundInformantCall(
+      const call = await triggerOutboundEmergencyCall(
         validation.normalized,
-        clueHint,
+        scenarioId,
         config,
       );
       eventBus.emitTelemetry({
         callerKey: validation.normalized,
         kind: "outbound_call",
-        summary: `Triggered live Twilio outbound informant call to ••••${validation.normalized.slice(-4)} (${call.callSid}).`,
-        meta: { callSid: call.callSid, status: call.status },
+        summary: `Triggered live outbound emergency signal (${SCENARIOS[scenarioId].title}) to ••••${validation.normalized.slice(-4)} (CallSid ${call.callSid})`,
+        meta: { callSid: call.callSid, status: call.status, scenarioId },
       });
       res.json({
         ok: true,
         callSid: call.callSid,
         status: call.status,
-        callerKey: validation.normalized,
+        remainingToday: Math.max(0, config.maxOutboundPerNumberPerDay - limit.usedInLast24h),
       });
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : "Twilio outbound call request failed.",
+        error: err instanceof Error ? err.message : "Twilio failed to place outbound call.",
       });
     }
   });
 
-  // --- Case Board API ---
-  app.get("/api/bootstrap", (_req, res) => {
+  // --- Bootstrap Payload for Emergency Relay Terminal UI ---
+  app.get("/api/bootstrap", (req, res) => {
+    const callerKey =
+      typeof req.query.callerKey === "string" && req.query.callerKey.trim()
+        ? req.query.callerKey.trim()
+        : "operator_web";
+    const operator = store.getOrCreateOperator(callerKey);
+
     res.json({
-      hotelName: HOTEL_NAME,
-      caseTitle: CASE_TITLE,
-      settingTimestamp: SETTING_TIMESTAMP,
-      publicBaseUrl: config.publicBaseUrl,
-      isPublicHttps: config.publicBaseUrl.startsWith("https://"),
+      title: APP_TITLE,
+      subtitle: APP_SUBTITLE,
       llm: { provider: llm.providerName, model: llm.modelName },
       ttsProvider: config.voices.provider,
       twilio: getTwilioCapabilities(config),
       allowLocalSimulator: config.allowLocalSimulator,
       outboundPinRequired: Boolean(config.outboundDemoPin),
-      characters: Object.values(CHARACTERS).map((c) => ({
-        extension: c.extension,
-        name: c.name,
-        role: c.role,
-        roomLabel: c.roomLabel,
-        tagline: c.tagline,
-        ttsLanguage: c.ttsLanguage,
-        secondaryLanguage: c.secondaryLanguage ?? null,
-        voiceId: config.voices.byExtension[c.extension],
-        voiceLabel: VOICE_CAST_METADATA[c.extension].voiceLabel,
-        voiceVibe: VOICE_CAST_METADATA[c.extension].vibe,
-        previewUrl: VOICE_CAST_METADATA[c.extension].previewUrl,
+      scenarios: Object.values(SCENARIOS).map((s) => ({
+        ...s,
+        voiceId: config.voices.bySpeaker[s.survivorId],
+        actorLabel: VOICE_CAST[s.survivorId].actorLabel,
+        previewUrl: VOICE_CAST[s.survivorId].previewUrl,
       })),
-      cluesCatalog: Object.values(CLUES),
-      switchboardLogPreviewCount: SWITCHBOARD_LOG.length,
-      recentCases: store.listRecentCases(12),
-      recentEvents: eventBus.getRecentEvents().slice(-40),
+      voiceCast: Object.values(VOICE_CAST).map((v) => ({
+        ...v,
+        voiceId: config.voices.bySpeaker[v.speakerId],
+      })),
+      breakerRules: BREAKER_RULES.map((r) => ({
+        voltage: r.voltage,
+        pattern: r.pattern,
+        correctWire: r.correctWire,
+        manualHint: r.manualHint,
+      })),
+      cipherRules: CIPHER_RULES,
+      operatorState: sanitizeOperatorForClient(operator),
+      leaderboard: store.getLeaderboard(8),
+      recentTelemetry: eventBus.getRecentEvents(callerKey).slice(-40),
     });
   });
 
-  app.get("/api/cases/:callerKey", (req, res) => {
-    const callerKey = decodeURIComponent(req.params.callerKey);
-    const state = store.getOrCreateCase(callerKey, false);
-    res.json(state);
+  // --- Start Fresh Procedural Mission ---
+  app.post("/api/mission/new", (req, res) => {
+    const callerKey =
+      typeof req.body?.callerKey === "string" && req.body.callerKey.trim()
+        ? req.body.callerKey.trim()
+        : "operator_web";
+    const rawScenario = typeof req.body?.scenarioId === "string" ? req.body.scenarioId : "meridian";
+    const scenarioId: ScenarioId = isValidScenario(rawScenario) ? rawScenario : "meridian";
+
+    const updated = store.startFreshMission(callerKey, scenarioId, {
+      incrementCallCount: false,
+    });
+    eventBus.emitOperatorState(updated);
+    res.json({ ok: true, operatorState: sanitizeOperatorForClient(updated) });
   });
 
-  app.post("/api/cases/:callerKey/reset", (req, res) => {
-    const callerKey = decodeURIComponent(req.params.callerKey);
-    const reset = store.resetCase(callerKey);
-    eventBus.emitCaseState(reset);
-    res.json(reset);
+  app.post("/api/mission/wipe", (req, res) => {
+    const callerKey =
+      typeof req.body?.callerKey === "string" && req.body.callerKey.trim()
+        ? req.body.callerKey.trim()
+        : "operator_web";
+    const fresh = store.wipeOperator(callerKey);
+    eventBus.emitOperatorState(fresh);
+    res.json({ ok: true, operatorState: sanitizeOperatorForClient(fresh) });
   });
 
-  // --- Live Server-Sent Events (SSE) for the Detective's Switchboard UI ---
+  // --- Server-Sent Events (Live Terminal Sync) ---
   app.get("/api/events", (req, res) => {
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders();
+    const filterCaller =
+      typeof req.query.callerKey === "string" && req.query.callerKey.trim()
+        ? req.query.callerKey.trim()
+        : null;
 
-    res.write(`data: ${JSON.stringify({ type: "connected", timestamp: new Date().toISOString() })}\n\n`);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const writeEvent = (eventName: string, data: unknown) => {
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    writeEvent("hello", { ok: true, serverTime: new Date().toISOString() });
 
     const unsubscribe = eventBus.subscribe((payload) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (payload.type === "telemetry") {
+        if (!filterCaller || payload.event.callerKey === filterCaller) {
+          writeEvent("telemetry", payload.event);
+        }
+      } else if (payload.type === "operator_state") {
+        if (!filterCaller || payload.state.callerKey === filterCaller) {
+          writeEvent("operator_state", sanitizeOperatorForClient(payload.state));
+        }
+      } else if (payload.type === "leaderboard") {
+        writeEvent("leaderboard", payload.entries);
+      }
     });
 
-    const heartbeat = setInterval(() => {
-      res.write(": ping\n\n");
-    }, 25_000);
+    const keepalive = setInterval(() => {
+      res.write(": keepalive\n\n");
+    }, 20_000);
 
     req.on("close", () => {
-      clearInterval(heartbeat);
+      clearInterval(keepalive);
       unsubscribe();
     });
   });
 
-  // --- HTTP Server + Conversation Relay WebSocket Upgrade ---
+  // --- HTTP + WebSocket Server ---
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   httpServer.on("upgrade", (req, socket, head) => {
-    const reqUrl = new URL(req.url || "/", config.publicBaseUrl);
-    if (reqUrl.pathname !== "/ws/conversation-relay") {
-      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
-      socket.destroy();
+    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const pathname = url.pathname;
+
+    if (pathname === "/ws/conversation-relay") {
+      const wsCheck = validateTwilioWebSocketUpgrade(req, config);
+      if (!wsCheck.allowed) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const session = new ConversationRelaySession({
+          ws,
+          config,
+          store,
+          llm,
+          eventBus,
+          isSimulator: wsCheck.isSimulator,
+          silenceTimeoutMs: deps.silenceTimeoutMs,
+        });
+        activeSessions.add(session);
+        ws.on("close", () => activeSessions.delete(session));
+      });
       return;
     }
 
-    const auth = validateTwilioWebSocketUpgrade(req, config);
-    if (!auth.allowed) {
-      socket.write(
-        `HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\n${auth.reason || "Forbidden"}`,
-      );
-      socket.destroy();
+    if (pathname === "/ws/simulator") {
+      if (!config.allowLocalSimulator) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const session = new ConversationRelaySession({
+          ws,
+          config,
+          store,
+          llm,
+          eventBus,
+          isSimulator: true,
+          silenceTimeoutMs: deps.silenceTimeoutMs,
+        });
+        activeSessions.add(session);
+        ws.on("close", () => activeSessions.delete(session));
+      });
       return;
     }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const session = new ConversationRelaySession({
-        ws,
-        config,
-        store,
-        llm,
-        eventBus,
-        isSimulator: auth.isSimulator,
-        silenceTimeoutMs: deps.silenceTimeoutMs,
-      });
-      activeSessions.add(session);
-      ws.on("close", () => {
-        activeSessions.delete(session);
-      });
-    });
+    socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+    socket.destroy();
   });
 
-  async function close(): Promise<void> {
-    for (const session of activeSessions) {
-      session.cancelScheduledCallbacks();
-    }
+  const close = async (): Promise<void> => {
     for (const client of wss.clients) {
-      client.close(1001, "Server shutting down");
+      client.close();
     }
-    await new Promise<void>((resolve) => wss.close(() => resolve()));
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-  }
+    await new Promise<void>((resolve) => {
+      wss.close(() => resolve());
+    });
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+    });
+  };
 
   return { app, httpServer, wss, eventBus, close };
 }

@@ -1,959 +1,935 @@
-const DEFAULT_CALLER_KEY = "detective_web";
+(() => {
+  "use strict";
 
-const state = {
-  bootstrap: null,
-  selectedCallerKey: DEFAULT_CALLER_KEY,
-  currentCase: null,
-  telemetry: [],
-  // WebRTC Twilio Voice JS SDK state
-  twilioDevice: null,
-  activeWebRtcCall: null,
-  previewAudio: null,
-  previewingExt: null,
-  // Local Conversation Relay Protocol Simulator state
-  simWs: null,
-  simSessionId: null,
-  simCurrentBuffer: "",
-  simStreamingText: "",
-  simTurnStartedAt: 0,
-  simPendingActions: [],
-  micRecognition: null,
-  micListening: false,
-};
+  const OPERATOR_KEY = "operator_web";
+  const el = (id) => document.getElementById(id);
 
-const el = {
-  pillPhone: document.getElementById("pill-phone"),
-  pillLlm: document.getElementById("pill-llm"),
-  pillTts: document.getElementById("pill-tts"),
-  pillSse: document.getElementById("pill-sse"),
-  readyLlm: document.getElementById("ready-llm"),
-  readyTwilio: document.getElementById("ready-twilio"),
-  readyHttps: document.getElementById("ready-https"),
-  readyHint: document.getElementById("ready-hint"),
-  callerSelect: document.getElementById("caller-select"),
-  btnResetCase: document.getElementById("btn-reset-case"),
-  activeLineBadge: document.getElementById("active-line-badge"),
-  voiceActivity: document.getElementById("voice-activity"),
-  vaLabel: document.getElementById("va-label"),
-  extensionList: document.getElementById("extension-list"),
-  btnWebRtcCall: document.getElementById("btn-webrtc-call"),
-  btnWebRtcHangup: document.getElementById("btn-webrtc-hangup"),
-  webrtcStatus: document.getElementById("webrtc-status"),
-  dtmfKeypad: document.getElementById("dtmf-keypad"),
-  dtmfReadout: document.getElementById("dtmf-readout"),
-  outboundForm: document.getElementById("outbound-form"),
-  outboundPhone: document.getElementById("outbound-phone"),
-  outboundPin: document.getElementById("outbound-pin"),
-  outboundStatus: document.getElementById("outbound-status"),
-  btnOutboundCall: document.getElementById("btn-outbound-call"),
-  chipClues: document.getElementById("chip-clues"),
-  chipLies: document.getElementById("chip-lies"),
-  chipCalls: document.getElementById("chip-calls"),
-  verdictBanner: document.getElementById("verdict-banner"),
-  clueGrid: document.getElementById("clue-grid"),
-  contradictionsList: document.getElementById("contradictions-list"),
-  transcriptBox: document.getElementById("transcript-box"),
-  simStatus: document.getElementById("sim-status"),
-  simulatorBox: document.getElementById("simulator-box"),
-  btnSimConnect: document.getElementById("btn-sim-connect"),
-  btnSimMic: document.getElementById("btn-sim-mic"),
-  btnSimInterrupt: document.getElementById("btn-sim-interrupt"),
-  btnSimReconnect: document.getElementById("btn-sim-reconnect"),
-  simSpeakAudio: document.getElementById("sim-speak-audio"),
-  simPromptForm: document.getElementById("sim-prompt-form"),
-  simLang: document.getElementById("sim-lang"),
-  simPromptInput: document.getElementById("sim-prompt-input"),
-  btnSimSend: document.getElementById("btn-sim-send"),
-  quickPrompts: document.getElementById("quick-prompts"),
-  simLastFrame: document.getElementById("sim-last-frame"),
-  telemetryFeed: document.getElementById("telemetry-feed"),
-};
+  let bootstrap = null;
+  let operatorState = null;
+  let selectedScenarioId = "meridian";
+  let lastDebriefMissionId = null;
 
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
+  // Twilio WebRTC Voice SDK state
+  let twilioDevice = null;
+  let activeWebRtcCall = null;
+  let micMuted = false;
 
-function formatTime(iso) {
-  try {
-    return new Date(iso).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
+  // Judge Protocol Simulator WS state (no robotic browser speechSynthesis!)
+  let simWs = null;
+  let simSessionId = null;
+  let simConnected = false;
+
+  // Voice Activity / Equalizer state
+  let waveInterval = null;
+  let activityMode = "idle"; // idle | agent | client | sfx
+  let keypadBuffer = "";
+  let keypadClearTimer = null;
+
+  // Studio Voice Audition player
+  let auditionAudio = null;
+  let activeAuditionSpeaker = null;
+
+  // Telemetry & Countdown clock
+  let clockInterval = null;
+  let lastPenaltySec = 0;
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  function formatClock(totalSec) {
+    const clamped = Math.max(0, Math.floor(totalSec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function computeLiveRemaining(mission) {
+    if (!mission) return 240;
+    if (mission.remainingSecAtEnd !== null && mission.remainingSecAtEnd !== undefined) {
+      return mission.remainingSecAtEnd;
+    }
+    if (!activeWebRtcCall && !simConnected && mission.stage === "stage1_breaker" && (!operatorState?.transcript || operatorState.transcript.length === 0)) {
+      return mission.timeBudgetSec;
+    }
+    const refMs = mission.endedAtMs || Date.now();
+    const elapsed = Math.max(0, Math.floor((refMs - mission.startedAtMs) / 1000));
+    return Math.max(0, mission.timeBudgetSec - (mission.penaltySec || 0) - elapsed);
+  }
+
+  function showBanner(text, tone = "emerald", autoHideMs = 6000) {
+    const banner = el("alertBanner");
+    banner.textContent = text;
+    banner.className = `alert-banner ${tone}`;
+    banner.classList.remove("hidden");
+    if (autoHideMs > 0) {
+      window.clearTimeout(banner._hideTimer);
+      banner._hideTimer = window.setTimeout(() => {
+        banner.classList.add("hidden");
+      }, autoHideMs);
+    }
+  }
+
+  // --- Waveform Bars ---
+  function initWaveformBars() {
+    const container = el("waveformBars");
+    container.innerHTML = "";
+    for (let i = 0; i < 24; i += 1) {
+      const bar = document.createElement("span");
+      bar.className = "wave-bar";
+      container.appendChild(bar);
+    }
+    if (waveInterval) clearInterval(waveInterval);
+    waveInterval = setInterval(() => {
+      const bars = container.querySelectorAll(".wave-bar");
+      bars.forEach((bar, idx) => {
+        if (activityMode === "idle") {
+          const gentle = activeWebRtcCall || simConnected ? 8 + ((idx % 3) * 2) : 6;
+          bar.style.height = `${gentle}px`;
+        } else {
+          const amp = activityMode === "sfx" ? 38 : activityMode === "agent" ? 40 : 32;
+          const h = 8 + Math.floor(Math.random() * amp);
+          bar.style.height = `${h}px`;
+        }
+      });
+    }, 115);
+  }
+
+  function setVoiceActivity(mode, labelText) {
+    activityMode = mode;
+    const shell = el("waveformShell");
+    shell.classList.remove("speaking-agent", "speaking-client", "playing-sfx");
+    if (mode === "agent") shell.classList.add("speaking-agent");
+    else if (mode === "client") shell.classList.add("speaking-client");
+    else if (mode === "sfx") shell.classList.add("playing-sfx");
+    if (labelText) el("activityLabel").textContent = labelText;
+  }
+
+  // --- Manual Tabs ---
+  function selectManualTab(tabKey) {
+    document.querySelectorAll(".manual-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === tabKey);
     });
-  } catch {
-    return "";
-  }
-}
-
-function formatSpokenHtml(text) {
-  return escapeHtml(text).replace(
-    /\[([a-zA-Z ,'-]{2,30})\]/g,
-    '<em class="stage-cue">($1)</em>',
-  );
-}
-
-const CHARACTER_TTS_PROFILES = {
-  "0": { lang: "en-US", rate: 1.06, pitch: 1.12, voiceHints: ["Samantha", "Zira", "Google US English", "Female"] },
-  "204": { lang: "en-US", rate: 1.12, pitch: 0.96, voiceHints: ["Alex", "Fred", "Aaron", "Male"] },
-  "312": { lang: "en-US", rate: 0.96, pitch: 1.15, voiceHints: ["Amelie", "Thomas", "Audrey", "French", "Samantha"] },
-  "312:fr-FR": { lang: "fr-FR", rate: 0.98, pitch: 1.12, voiceHints: ["Amelie", "Thomas", "Google français", "fr-FR", "fr"] },
-  "409": { lang: "en-GB", rate: 0.94, pitch: 0.86, voiceHints: ["Daniel", "Arthur", "Google UK English Male", "en-GB"] },
-  "501": { lang: "en-AU", rate: 0.97, pitch: 0.82, voiceHints: ["Gordon", "Lee", "Karen", "en-AU"] },
-};
-
-function speakCharacterText(rawText) {
-  if (!el.simSpeakAudio?.checked || !window.speechSynthesis) return;
-  const spoken = String(rawText || "").replace(/\[[^\]]+\]\s*/g, "").trim();
-  if (!spoken) return;
-
-  const ext = state.currentCase?.activeExtension || "0";
-  const lang = state.currentCase?.activeLanguage || "en-US";
-  const profileKey = ext === "312" && lang === "fr-FR" ? "312:fr-FR" : ext;
-  const profile = CHARACTER_TTS_PROFILES[profileKey] || CHARACTER_TTS_PROFILES["0"];
-
-  window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(spoken);
-  utter.lang = profile.lang;
-  utter.rate = profile.rate;
-  utter.pitch = profile.pitch;
-
-  const voices = window.speechSynthesis.getVoices();
-  if (voices.length > 0) {
-    const match =
-      voices.find((v) =>
-        profile.voiceHints.some((h) => v.name.toLowerCase().includes(h.toLowerCase())),
-      ) || voices.find((v) => v.lang.toLowerCase().startsWith(profile.lang.toLowerCase().slice(0, 5)))
-        || voices.find((v) => v.lang.toLowerCase().startsWith(profile.lang.toLowerCase().slice(0, 2)));
-    if (match) utter.voice = match;
-  }
-  window.speechSynthesis.speak(utter);
-}
-
-function updateReadinessBar(b) {
-  if (!el.readyLlm) return;
-
-  const liveLlm = b.llm.provider !== "mock";
-  el.readyLlm.textContent = liveLlm ? `✓ LLM: ${b.llm.provider}` : "⚠ LLM: Mock (no key)";
-  el.readyLlm.className = `readiness-item ${liveLlm ? "ok" : "warn"}`;
-
-  const twilioReady = b.twilio.pstnConfigured || b.twilio.webrtcConfigured;
-  el.readyTwilio.textContent = b.twilio.pstnConfigured
-    ? `✓ Twilio Line: ${b.twilio.phoneNumber}`
-    : b.twilio.webrtcConfigured
-      ? "✓ Twilio WebRTC Ready"
-      : "✗ Twilio Not Connected Yet";
-  el.readyTwilio.className = `readiness-item ${twilioReady ? "ok" : "warn"}`;
-
-  el.readyHttps.textContent = b.isPublicHttps
-    ? `✓ Public HTTPS: ${b.publicBaseUrl}`
-    : "✗ Localhost Only (needs Render or tunnel for Twilio)";
-  el.readyHttps.className = `readiness-item ${b.isPublicHttps ? "ok" : "warn"}`;
-
-  el.readyHint.textContent = twilioReady && b.isPublicHttps
-    ? "Live Twilio Conversation Relay ready for hackathon judging & demo video!"
-    : "Local voice preview works right now via Simulator + 🎤 Talk. Connect Twilio + Render HTTPS for real phone calls.";
-}
-
-async function init() {
-  const res = await fetch("/api/bootstrap");
-  state.bootstrap = await res.json();
-
-  const b = state.bootstrap;
-  updateReadinessBar(b);
-  el.pillPhone.textContent = b.twilio.phoneNumber
-    ? `Dial: ${b.twilio.phoneNumber}`
-    : "Dial: WebRTC / Simulator";
-  el.pillLlm.textContent = `LLM: ${b.llm.provider} (${b.llm.model})`;
-  el.pillTts.textContent = `TTS: ${b.ttsProvider}`;
-
-  if (b.outboundPinRequired) {
-    el.outboundPin.classList.remove("hidden");
-  }
-  if (!b.twilio.pstnConfigured) {
-    el.btnOutboundCall.disabled = true;
-    el.outboundStatus.textContent =
-      "Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER in .env to place real outbound calls.";
+    document.querySelectorAll(".manual-pane").forEach((pane) => {
+      pane.classList.toggle("active", pane.id === `pane-${tabKey}`);
+    });
   }
 
-  if (b.twilio.webrtcConfigured) {
-    el.webrtcStatus.textContent =
-      "Ready — click Pick Up WebRTC Receiver to speak live via Twilio Voice JS SDK + Conversation Relay.";
-  } else {
-    el.btnWebRtcCall.disabled = true;
-    el.webrtcStatus.textContent =
-      "Add TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_TWIML_APP_SID to enable real Twilio WebRTC calling—or click Start Simulator Call + 🎤 Talk on the right to preview locally.";
-  }
-
-  if (!b.allowLocalSimulator) {
-    el.simulatorBox.classList.add("hidden");
-    el.simStatus.textContent = "SIM: DISABLED";
-  }
-
-  // Prime browser voices list early on macOS/Chrome
-  if (window.speechSynthesis) {
-    window.speechSynthesis.getVoices();
-  }
-
-  populateCallerDropdown(b.recentCases || []);
-  state.telemetry = (b.recentEvents || []).slice().reverse();
-  renderTelemetry();
-
-  await loadCase(state.selectedCallerKey);
-  connectSse();
-  wireHandlers();
-}
-
-function populateCallerDropdown(cases) {
-  const keys = new Map();
-  keys.set(DEFAULT_CALLER_KEY, "Web / Simulator Detective");
-  for (const c of cases) {
-    keys.set(c.callerKey, `${c.displayLabel} (${c.clues.length} clues)`);
-  }
-  if (!keys.has(state.selectedCallerKey)) {
-    keys.set(state.selectedCallerKey, state.selectedCallerKey);
-  }
-
-  el.callerSelect.innerHTML = "";
-  for (const [key, label] of keys.entries()) {
-    const opt = document.createElement("option");
-    opt.value = key;
-    opt.textContent = label;
-    if (key === state.selectedCallerKey) opt.selected = true;
-    el.callerSelect.appendChild(opt);
-  }
-}
-
-async function loadCase(callerKey) {
-  state.selectedCallerKey = callerKey;
-  const res = await fetch(`/api/cases/${encodeURIComponent(callerKey)}`);
-  state.currentCase = await res.json();
-  renderAll();
-}
-
-function connectSse() {
-  const source = new EventSource("/api/events");
-  source.onopen = () => {
-    el.pillSse.textContent = "SSE: Live";
-  };
-  source.onerror = () => {
-    el.pillSse.textContent = "SSE: Reconnecting…";
-  };
-  source.onmessage = (evt) => {
-    let payload;
-    try {
-      payload = JSON.parse(evt.data);
-    } catch {
-      return;
-    }
-
-    if (payload.type === "telemetry" && payload.event) {
-      state.telemetry.unshift(payload.event);
-      if (state.telemetry.length > 80) state.telemetry.pop();
-      updateVoiceActivityFromEvent(payload.event);
-      renderTelemetry();
-    }
-
-    if (payload.type === "case_state" && payload.state) {
-      const incoming = payload.state;
-      // Ensure new phone callers appear in the dropdown automatically.
-      const exists = [...el.callerSelect.options].some((o) => o.value === incoming.callerKey);
-      if (!exists) {
-        const opt = document.createElement("option");
-        opt.value = incoming.callerKey;
-        opt.textContent = `${incoming.displayLabel} (${incoming.clues.length} clues)`;
-        el.callerSelect.prepend(opt);
-      }
-      // Auto-follow if matching current caller OR if no clues on default yet and a live call starts.
-      if (
-        incoming.callerKey === state.selectedCallerKey ||
-        (state.selectedCallerKey === DEFAULT_CALLER_KEY &&
-          (!state.currentCase || state.currentCase.transcript.length === 0))
-      ) {
-        state.selectedCallerKey = incoming.callerKey;
-        el.callerSelect.value = incoming.callerKey;
-        state.currentCase = incoming;
-        renderAll();
-      }
-    }
-  };
-}
-
-function setVoiceActivity(mode, label) {
-  if (!el.voiceActivity || !el.vaLabel) return;
-  el.voiceActivity.className = `voice-activity ${mode || ""}`.trim();
-  el.vaLabel.textContent = label;
-}
-
-function updateVoiceActivityFromEvent(evt) {
-  if (!evt) return;
-  if (evt.kind === "call_start") {
-    setVoiceActivity("speaking", `LIVE CALL CONNECTED · Ext ${evt.extension ?? "0"} (${evt.characterName ?? "Mabel"})`);
-    return;
-  }
-  if (evt.kind === "call_end") {
-    setVoiceActivity("", "LINE IDLE — Call ended (progress saved)");
-    return;
-  }
-  if (evt.kind === "voice_switch") {
-    setVoiceActivity("patching", `☎ PATCHING → Ext ${evt.extension} (${evt.characterName})…`);
-    return;
-  }
-  if (evt.kind === "twilio_info") {
-    if (evt.summary.includes("mediaPlaying: on")) {
-      setVoiceActivity("patching", "☎ RINGING SWITCHBOARD EXTENSION…");
-    } else if (evt.summary.includes("agentSpeaking: on")) {
-      setVoiceActivity("speaking", `🔊 CHARACTER SPEAKING · Ext ${evt.extension ?? "0"}`);
-    } else if (evt.summary.includes("clientSpeaking: on")) {
-      setVoiceActivity("listening", "🎙 CALLER SPEAKING…");
-    } else if (evt.summary.includes("agentSpeaking: off") || evt.summary.includes("clientSpeaking: off")) {
-      setVoiceActivity("listening", `🎙 LISTENING ON EXT ${evt.extension ?? "0"}`);
-    }
-  }
-}
-
-function renderAll() {
-  if (!state.bootstrap || !state.currentCase) return;
-  renderExtensions();
-  renderCaseBoard();
-  renderTranscript();
-}
-
-function renderExtensions() {
-  const c = state.currentCase;
-  const activeExt = c.activeExtension || "0";
-  const chars = state.bootstrap.characters;
-  const activeChar = chars.find((ch) => ch.extension === activeExt) || chars[0];
-
-  el.activeLineBadge.textContent = `EXT ${activeExt} · ${activeChar.name.toUpperCase()} (${c.activeLanguage})`;
-
-  el.extensionList.innerHTML = chars
-    .map((ch) => {
-      const mem = c.characterMemory?.[ch.extension] || {
-        nervousness: 0,
-        interruptedCount: 0,
-        callsCount: 0,
-      };
-      const isActive = ch.extension === activeExt;
-      const langBadge =
-        isActive && ch.extension === "312"
-          ? c.activeLanguage
-          : ch.secondaryLanguage
-            ? `${ch.ttsLanguage}/${ch.secondaryLanguage}`
-            : ch.ttsLanguage;
-
-      const isPreviewing = state.previewingExt === ch.extension;
-      return `
-        <div class="ext-card ${isActive ? "active" : ""}" data-patch-ext="${ch.extension}" title="Click to call or patch directly into Ext ${ch.extension}">
-          <div class="lamp"></div>
-          <div>
-            <div class="ext-title">
-              <span>Ext ${ch.extension}</span>
-              <span>— ${escapeHtml(ch.name)}</span>
-            </div>
-            <div class="ext-role">${escapeHtml(ch.role)}</div>
-            <div class="ext-voice-row">
-              <span class="ext-voice-label">${escapeHtml(ch.voiceLabel || "ElevenLabs v4")}</span>
-              ${
-                ch.previewUrl
-                  ? `<button type="button" class="btn-preview-voice ${isPreviewing ? "playing" : ""}" data-preview-ext="${ch.extension}" title="Hear ${escapeHtml(ch.name)}'s real ElevenLabs v4 voice sample">${isPreviewing ? "■ Stop" : "▶ Voice"}</button>`
-                  : ""
-              }
-            </div>
-            <div class="nerve-bar" title="Nervousness: ${mem.nervousness}/100">
-              <div class="nerve-fill" style="width:${Math.min(100, mem.nervousness)}%"></div>
-            </div>
-          </div>
-          <div class="ext-meta">
-            <div>${escapeHtml(langBadge)}</div>
-            <div>⚡${mem.interruptedCount} int</div>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-}
-
-function renderCaseBoard() {
-  const c = state.currentCase;
-  const catalog = state.bootstrap.cluesCatalog;
-  const unlockedMap = new Map((c.clues || []).map((item) => [item.clueId, item]));
-
-  el.chipClues.textContent = `${unlockedMap.size} / ${catalog.length} Clues`;
-  el.chipLies.textContent = `${(c.contradictions || []).length} Lies Exposed`;
-  el.chipCalls.textContent = `Visit #${c.callCount || 0}`;
-
-  if (c.accusation) {
-    el.verdictBanner.classList.remove("hidden");
-    el.verdictBanner.classList.toggle("failed", !c.accusation.solved);
-    el.verdictBanner.innerHTML = `
-      <strong>${c.accusation.solved ? "CASE SOLVED" : "WRONG COLLAR"} — Score ${c.accusation.score}/100</strong><br/>
-      ${escapeHtml(c.accusation.verdictNarrative)}
-    `;
-  } else {
-    el.verdictBanner.classList.add("hidden");
-  }
-
-  el.clueGrid.innerHTML = catalog
-    .map((clue) => {
-      const hit = unlockedMap.get(clue.id);
-      if (hit) {
-        return `
-          <div class="clue-card unlocked">
-            <div class="clue-card-top">
-              <span class="clue-title">${escapeHtml(clue.title)}</span>
-              <span class="clue-tag">${escapeHtml(clue.category)} · Ext ${clue.sourceExtension}</span>
-            </div>
-            <div class="clue-detail">${escapeHtml(hit.note)}</div>
-          </div>
-        `;
-      }
-      return `
-        <div class="clue-card">
-          <div class="clue-card-top">
-            <span class="clue-title">REDACTED LEAD</span>
-            <span class="clue-tag">${escapeHtml(clue.category)} · Ext ${clue.sourceExtension}</span>
-          </div>
-          <div class="clue-detail">Question Ext ${clue.sourceExtension} to uncover this evidence…</div>
-        </div>
-      `;
-    })
-    .join("");
-
-  if (!c.contradictions || c.contradictions.length === 0) {
-    el.contradictionsList.innerHTML =
-      '<div class="empty-note">Catch a suspect lying against Mabel\'s switchboard log or Penthouse 501 forensics to crack their alibi.</div>';
-  } else {
-    el.contradictionsList.innerHTML = c.contradictions
+  // --- Render Static Manual Content ---
+  function renderManualTables() {
+    if (!bootstrap) return;
+    const breakerTable = el("breakerTable");
+    breakerTable.innerHTML = bootstrap.breakerRules
       .map(
-        (item) => `
-          <div class="contradiction-item">
-            <strong>Room ${escapeHtml(item.suspectExtension)} Caught Lying:</strong>
-            ${escapeHtml(item.claim)}
-            <em>(Disproved by ${escapeHtml(item.contradictingClueId)})</em>
-          </div>
-        `,
+        (r) => `
+      <div class="breaker-row">
+        <div class="voltage-tag">${escapeHtml(r.voltage)}<small>${escapeHtml(r.pattern)}</small></div>
+        <div class="wire-badge ${escapeHtml(r.correctWire)}">CUT ${escapeHtml(r.correctWire)}</div>
+        <div class="wire-note">${escapeHtml(r.manualHint)}</div>
+      </div>`,
+      )
+      .join("");
+
+    const cipherGrid = el("cipherGrid");
+    cipherGrid.innerHTML = bootstrap.cipherRules
+      .map(
+        (c) => `
+      <div class="cipher-card">
+        <div class="cipher-card-head">
+          <span class="cipher-card-title">${escapeHtml(c.title)}</span>
+          <span class="cipher-example">${escapeHtml(c.exampleIn)} → ${escapeHtml(c.exampleOut)}</span>
+        </div>
+        <p class="cipher-formula">${escapeHtml(c.formula)}</p>
+      </div>`,
       )
       .join("");
   }
-}
 
-function renderTranscript() {
-  const turns = state.currentCase?.transcript || [];
-  const hasStreaming = Boolean(state.simStreamingText);
-  if (turns.length === 0 && !hasStreaming) {
-    el.transcriptBox.innerHTML =
-      '<div class="empty-note">Click <strong>Start Simulator Call</strong> (or button <strong>1. Switchboard Log</strong>) on the right to start talking to Hotel Bellweather.</div>';
-    return;
+  function renderMissionSelector() {
+    if (!bootstrap) return;
+    const container = el("missionSelector");
+    container.innerHTML = bootstrap.scenarios
+      .map(
+        (s) => `
+      <button class="mission-pill ${s.id === selectedScenarioId ? "active" : ""}" data-scenario="${escapeHtml(s.id)}" type="button">
+        <span class="mission-pill-code">${escapeHtml(s.code)} · ${escapeHtml(s.hazard)}</span>
+        <span class="mission-pill-title">${escapeHtml(s.title)}</span>
+        <span class="mission-pill-sub">${escapeHtml(s.survivorName)} (${escapeHtml(s.survivorRole)})</span>
+      </button>`,
+      )
+      .join("");
+
+    container.querySelectorAll(".mission-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const scenarioId = btn.dataset.scenario;
+        if (scenarioId) void switchScenario(scenarioId);
+      });
+    });
   }
 
-  const parts = turns.map((t) => {
-    const cls = t.role === "user" ? "turn-user" : "turn-assistant";
-    const speaker = t.role === "user" ? "Detective" : `${t.characterName} (Ext ${t.extension})`;
-    return `
-      <div class="turn-bubble ${cls}">
-        <div class="turn-meta">
-          <span>${escapeHtml(speaker)}</span>
-          ${t.language ? `<span>[${escapeHtml(t.language)}]</span>` : ""}
-          <span>${formatTime(t.timestamp)}</span>
-          ${t.interrupted ? '<span class="turn-interrupted">INTERRUPTED</span>' : ""}
-        </div>
-        <div>${formatSpokenHtml(t.content)}</div>
-      </div>
-    `;
-  });
+  function renderAuditionButtons() {
+    if (!bootstrap) return;
+    const wrap = el("auditionButtons");
+    wrap.innerHTML = bootstrap.voiceCast
+      .map((v) => {
+        const shortName = v.name.split(" ")[0];
+        const tag = v.ttsLanguage === "en-GB" ? "UK" : v.ttsLanguage === "fr-FR" ? "FR" : "US";
+        return `<button class="audition-btn" data-speaker="${escapeHtml(v.speakerId)}" data-url="${escapeHtml(v.previewUrl)}" type="button" title="${escapeHtml(v.actorLabel)} — ${escapeHtml(v.vibe)}">▶ ${escapeHtml(shortName)} (${tag})</button>`;
+      })
+      .join("");
 
-  if (hasStreaming) {
-    const activeExt = state.currentCase?.activeExtension || "0";
-    const activeChar =
-      state.bootstrap?.characters?.find((c) => c.extension === activeExt)?.name || "Switchboard";
-    parts.push(`
-      <div class="turn-bubble turn-assistant turn-streaming">
-        <div class="turn-meta">
-          <span>${escapeHtml(activeChar)} (Ext ${escapeHtml(activeExt)})</span>
-          <span>STREAMING…</span>
-        </div>
-        <div>${formatSpokenHtml(state.simStreamingText)}</div>
-      </div>
-    `);
+    wrap.querySelectorAll(".audition-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        toggleAudition(btn.dataset.speaker, btn.dataset.url);
+      });
+    });
   }
 
-  el.transcriptBox.innerHTML = parts.join("");
-  el.transcriptBox.scrollTop = el.transcriptBox.scrollHeight;
-}
-
-function renderTelemetry() {
-  if (state.telemetry.length === 0) {
-    el.telemetryFeed.innerHTML = '<div class="empty-note">Awaiting live Twilio Conversation Relay events…</div>';
-    return;
-  }
-
-  el.telemetryFeed.innerHTML = state.telemetry
-    .slice(0, 50)
-    .map(
-      (evt) => `
-        <div class="tel-item tel-kind-${escapeHtml(evt.kind)}">
-          <div class="tel-head">
-            <span>${escapeHtml(evt.kind.toUpperCase())}${evt.extension ? ` · EXT ${evt.extension}` : ""}</span>
-            <span>
-              ${typeof evt.latencyMs === "number" ? `<span class="tel-latency">${evt.latencyMs}ms</span> · ` : ""}
-              ${formatTime(evt.timestamp)}
-            </span>
-          </div>
-          <div>${escapeHtml(evt.summary)}</div>
-        </div>
-      `,
-    )
-    .join("");
-}
-
-// --- Studio ElevenLabs Voice Audition ---
-function stopVoicePreview() {
-  if (state.previewAudio) {
-    state.previewAudio.pause();
-    state.previewAudio = null;
-  }
-  state.previewingExt = null;
-  renderExtensions();
-}
-
-function toggleVoicePreview(ext) {
-  if (state.previewingExt === ext) {
-    stopVoicePreview();
-    return;
-  }
-  stopVoicePreview();
-  const ch = state.bootstrap?.characters?.find((c) => c.extension === ext);
-  if (!ch?.previewUrl) return;
-  const audio = new Audio(ch.previewUrl);
-  state.previewAudio = audio;
-  state.previewingExt = ext;
-  renderExtensions();
-  audio.onended = () => stopVoicePreview();
-  audio.onerror = () => stopVoicePreview();
-  audio.play().catch(() => stopVoicePreview());
-}
-
-// --- Twilio Voice JS SDK WebRTC Calling ---
-async function startWebRtcCall(startingExtension = "0") {
-  try {
-    stopVoicePreview();
-    if (state.simWs) {
-      state.simWs.close();
-      state.simWs = null;
+  function stopAudition() {
+    if (auditionAudio) {
+      auditionAudio.pause();
+      auditionAudio.currentTime = 0;
+      auditionAudio = null;
     }
-    el.btnWebRtcCall.disabled = true;
-    el.webrtcStatus.textContent = "Connecting live Twilio ElevenLabs v4 voice call…";
-    const tokenRes = await fetch("/api/voice-token", {
+    activeAuditionSpeaker = null;
+    document.querySelectorAll(".audition-btn").forEach((b) => b.classList.remove("playing"));
+  }
+
+  function toggleAudition(speakerId, url) {
+    if (activeAuditionSpeaker === speakerId) {
+      stopAudition();
+      return;
+    }
+    stopAudition();
+    if (!url) return;
+    activeAuditionSpeaker = speakerId;
+    const btn = document.querySelector(`.audition-btn[data-speaker="${speakerId}"]`);
+    if (btn) btn.classList.add("playing");
+
+    auditionAudio = new Audio(url);
+    auditionAudio.volume = 0.9;
+    auditionAudio.addEventListener("ended", stopAudition);
+    auditionAudio.addEventListener("error", stopAudition);
+    void auditionAudio.play().catch(stopAudition);
+  }
+
+  function formatTranscriptContent(raw) {
+    const escaped = escapeHtml(raw);
+    return escaped.replace(
+      /\[([a-z,\s-]+)\]/gi,
+      (_m, cue) => `<span class="cue-tag">${cue}</span>`,
+    );
+  }
+
+  function renderOperatorState(state) {
+    operatorState = state;
+    const m = state.activeMission;
+    if (!m || !bootstrap) return;
+
+    selectedScenarioId = m.scenarioId;
+    renderMissionSelector();
+
+    const scenario = bootstrap.scenarios.find((s) => s.id === m.scenarioId) || bootstrap.scenarios[0];
+    const speaker = bootstrap.voiceCast.find((v) => v.speakerId === m.activeSpeaker) || bootstrap.voiceCast[0];
+
+    // Visual theme state
+    document.body.classList.remove(
+      "state-standby",
+      "state-live",
+      "state-hijacked",
+      "state-french",
+      "state-escaped",
+    );
+    if (m.stage === "stage2_hijack") {
+      document.body.classList.add("state-hijacked");
+    } else if (m.stage === "stage3_airlock") {
+      document.body.classList.add("state-french", "state-live");
+    } else if (m.stage === "escaped") {
+      document.body.classList.add("state-escaped");
+    } else if (activeWebRtcCall || simConnected) {
+      document.body.classList.add("state-live");
+    } else {
+      document.body.classList.add("state-standby");
+    }
+
+    // Header & Carrier
+    el("seedCodeDisplay").textContent = m.seedCode;
+    el("sectorTag").textContent =
+      m.stage === "stage2_hijack"
+        ? "⚠ CARRIER HIJACKED · PRESS * TO JAM"
+        : m.stage === "stage3_airlock"
+          ? "FR-AUX · SCHNEIDER VOICEPRINT LOCK"
+          : `${scenario.code} · ${scenario.hazard.toUpperCase()}`;
+
+    el("activeSpeakerName").textContent = speaker.name;
+    el("activeSpeakerRole").textContent = speaker.role;
+    el("activeLangChip").textContent = m.activeLanguage;
+    el("activeActorChip").textContent = speaker.actorLabel;
+
+    const carrierPill = el("carrierPill");
+    if (m.stage === "stage2_hijack") {
+      carrierPill.textContent = "⚠ HIJACKED · DIRECTOR VANCE (en-GB)";
+    } else if (m.stage === "stage3_airlock") {
+      carrierPill.textContent = "FR-AUX · COLETTE (fr-FR)";
+    } else if (m.stage === "escaped") {
+      carrierPill.textContent = `ESCAPED · RANK ${m.rank || "A"}`;
+    } else if (m.stage === "failed") {
+      carrierPill.textContent = "SIGNAL LOST · 00:00";
+    } else if (activeWebRtcCall || simConnected) {
+      carrierPill.textContent = `LIVE · ${speaker.name.toUpperCase()}`;
+    } else {
+      carrierPill.textContent = "STANDBY · READY";
+    }
+
+    // Penalty flash
+    if ((m.penaltySec || 0) > lastPenaltySec) {
+      const flash = el("penaltyFlash");
+      flash.classList.remove("hidden");
+      window.clearTimeout(flash._t);
+      flash._t = window.setTimeout(() => flash.classList.add("hidden"), 2400);
+    }
+    lastPenaltySec = m.penaltySec || 0;
+
+    // Vitals
+    el("panicValue").textContent = `${m.panic}%`;
+    el("panicFill").style.width = `${m.panic}%`;
+    el("bargeInCount").textContent = String(m.bargeInSaves || 0);
+    el("mistakeCount").textContent = String(m.mistakes || 0);
+
+    // Stage stepper + auto-tab switch
+    const steps = el("stageStepper").querySelectorAll(".step-pill");
+    steps.forEach((stepEl) => {
+      const n = Number(stepEl.dataset.step);
+      stepEl.classList.remove("active", "done");
+      if (n === 1) {
+        if (m.stage1.solved) stepEl.classList.add("done");
+        else stepEl.classList.add("active");
+      } else if (n === 2) {
+        if (m.stage2.solved) stepEl.classList.add("done");
+        else if (m.stage === "stage2_door") stepEl.classList.add("active");
+      } else if (n === 3) {
+        if (m.stage3.solved) stepEl.classList.add("done");
+        else if (m.stage === "stage2_hijack" || m.stage === "stage3_airlock") {
+          stepEl.classList.add("active");
+        }
+      }
+    });
+
+    if (m.stage === "stage1_breaker") {
+      selectManualTab("stage1");
+    } else if (m.stage === "stage2_door") {
+      selectManualTab("stage2");
+    } else if (m.stage === "stage2_hijack" || m.stage === "stage3_airlock") {
+      selectManualTab("stage3");
+    }
+
+    // Dynamic Stage 3 French passphrase on the manual
+    el("frenchPassphrase").textContent = m.stage3.passphrase;
+    el("frenchPhonetic").textContent = m.stage3.phonetic;
+    el("frenchMeaning").textContent = m.stage3.meaning;
+
+    // Keypad contextual hint
+    if (m.stage === "stage2_hijack") {
+      el("keypadHint").innerHTML =
+        `<strong style="color:#fca5a5">SMASH [ * ] RIGHT NOW</strong> to jam Director Vance and route to the French Airlock!`;
+    } else if (m.stage === "stage3_airlock") {
+      el("keypadHint").innerHTML =
+        `Speak <strong>${escapeHtml(m.stage3.passphrase)}</strong> (${escapeHtml(m.stage3.phonetic)}) aloud — or dial <strong>*9#</strong>!`;
+    } else if (m.stage === "stage2_door") {
+      el("keypadHint").innerHTML =
+        `Punch the <strong>3 transformed cipher digits + #</strong> (or read them aloud)!`;
+    } else {
+      el("keypadHint").innerHTML =
+        `Stage 1 is voice-only! Interrupt &amp; call out the safe wire color (Red, Cobalt, or Amber).`;
+    }
+
+    // Operator persistent SQLite record
+    el("operatorIdLabel").textContent = state.displayLabel;
+    el("statRescues").textContent = String(state.rescuesCompleted || 0);
+    el("statStreak").textContent = String(state.currentStreak || 0);
+    el("statBest").textContent =
+      state.bestRemainingSec > 0 ? formatClock(state.bestRemainingSec) : "--";
+
+    // Live Radio Transcript
+    const log = el("transcriptLog");
+    if (!state.transcript || state.transcript.length === 0) {
+      log.innerHTML = `
+        <div class="empty-log">
+          <strong>You have the manual. ${escapeHtml(scenario.survivorName)} has the eyes.</strong>
+          <p>
+            Click <strong>ANSWER INCOMING SIGNAL</strong> to open a real Twilio Conversation
+            Relay call. Listen for the voltage reading, interrupt before they cut the wrong
+            wire, punch the Sector cipher on your keypad, jam Director Vance, and speak French
+            to unseal the airlock.
+          </p>
+        </div>`;
+    } else {
+      log.innerHTML = state.transcript
+        .map((t) => {
+          const isUser = t.role === "user";
+          const speakerClass = isUser ? "user" : `speaker-${escapeHtml(t.speakerId)}`;
+          const label = isUser
+            ? "YOU · OPERATOR"
+            : `${t.speakerName.toUpperCase()} · ${t.language || "en-US"}`;
+          return `
+            <div class="turn-bubble ${speakerClass}">
+              <div class="turn-meta">
+                <span>${escapeHtml(label)}</span>
+                <span>${t.interrupted ? "INTERRUPTED" : ""}</span>
+              </div>
+              <div>${formatTranscriptContent(t.content)}</div>
+            </div>`;
+        })
+        .join("");
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // Victory / Failure Modal
+    if (
+      (m.stage === "escaped" || m.stage === "failed") &&
+      lastDebriefMissionId !== m.missionId
+    ) {
+      lastDebriefMissionId = m.missionId;
+      openDebriefModal(m, scenario);
+    }
+
+    updateCountdownClock();
+  }
+
+  function renderLeaderboard(entries) {
+    const list = el("leaderboardList");
+    if (!entries || entries.length === 0) {
+      list.innerHTML = `<div class="muted small">No escapes logged yet — be the first S-Rank operator.</div>`;
+      return;
+    }
+    list.innerHTML = entries
+      .slice(0, 5)
+      .map(
+        (e) => `
+      <div class="lb-row">
+        <span class="lb-rank ${escapeHtml(e.rank)}">${escapeHtml(e.rank)}</span>
+        <span>${escapeHtml(e.survivorName)} · ${escapeHtml(e.displayLabel)}</span>
+        <span class="accent-emerald">${formatClock(e.remainingSec)} left</span>
+        <span class="muted">${e.bargeInSaves ? `⚡${e.bargeInSaves}` : ""}</span>
+      </div>`,
+      )
+      .join("");
+  }
+
+  function openDebriefModal(mission, scenario) {
+    const modal = el("debriefModal");
+    const card = modal.querySelector(".debrief-card");
+    const escaped = mission.stage === "escaped";
+    card.classList.toggle("failed", !escaped);
+    el("debriefTag").textContent = escaped ? "EXTRACTION CONFIRMED" : "CARRIER TERMINATED";
+    el("debriefRank").textContent = mission.rank || (escaped ? "A" : "F");
+    el("debriefTitle").textContent = escaped
+      ? `${scenario.survivorName.toUpperCase()} ESCAPED`
+      : "LOCKDOWN SEALED";
+    el("debriefSummary").textContent = escaped
+      ? `You guided ${scenario.survivorName} out of ${scenario.title} through live barge-in, DTMF override, Director Vance's hijack, and Colette's French voiceprint lock.`
+      : `The countdown reached zero in ${scenario.title}. Every call generates fresh procedural codes — jump straight back in!`;
+    el("debriefTime").textContent = formatClock(mission.remainingSecAtEnd ?? 0);
+    el("debriefBarge").textContent = String(mission.bargeInSaves || 0);
+    el("debriefMistakes").textContent = String(mission.mistakes || 0);
+    el("debriefSeed").textContent = mission.seedCode;
+    modal.classList.remove("hidden");
+  }
+
+  function updateCountdownClock() {
+    if (!operatorState?.activeMission) return;
+    const sec = computeLiveRemaining(operatorState.activeMission);
+    el("countdownClock").textContent = formatClock(sec);
+    const box = el("clockBox");
+    box.classList.toggle("warn", sec <= 90 && sec > 45);
+    box.classList.toggle("danger", sec <= 45);
+  }
+
+  // --- Telemetry Feed (Inside Collapsible Judge Drawer) ---
+  function prependTelemetry(ev) {
+    const list = el("telemetryList");
+    const div = document.createElement("div");
+    div.className = `tele-item kind-${ev.kind}`;
+    const lat = ev.latencyMs ? ` (${ev.latencyMs}ms)` : "";
+    div.innerHTML = `<span class="tele-kind">${escapeHtml(ev.kind.toUpperCase())}</span>${escapeHtml(ev.summary)}${escapeHtml(lat)}`;
+    list.prepend(div);
+    while (list.children.length > 50) {
+      list.removeChild(list.lastChild);
+    }
+
+    if (ev.latencyMs) {
+      el("latencyBadge").textContent = `LLM ${ev.latencyMs}ms`;
+    }
+
+    if (ev.kind === "barge_in_save") {
+      showBanner(`⚡ ${ev.summary}`, "emerald", 7000);
+    } else if (ev.kind === "hijack") {
+      showBanner(`⚠ ${ev.summary}`, "crimson", 9000);
+    } else if (ev.kind === "stage_cleared") {
+      showBanner(`✓ ${ev.summary}`, "emerald", 5500);
+    } else if (ev.kind === "twilio_info" && ev.meta?.name) {
+      const name = ev.meta.name;
+      const val = ev.meta.value;
+      if (name === "agentSpeaking") {
+        if (val === "on") {
+          const sp = operatorState?.activeMission?.activeSpeaker || "maya";
+          const who = bootstrap?.voiceCast?.find((v) => v.speakerId === sp)?.name || "Voice";
+          setVoiceActivity("agent", `SPEAKING · ${who.toUpperCase()} (ELEVENLABS v4)`);
+        } else {
+          setVoiceActivity("idle", "LISTENING · SPEAK OR USE DTMF KEYPAD");
+        }
+      } else if (name === "clientSpeaking") {
+        if (val === "on") {
+          setVoiceActivity("client", "YOU ARE SPEAKING (DEEPGRAM NOVA-3)");
+        } else {
+          setVoiceActivity("idle", "LISTENING · SPEAK OR USE DTMF KEYPAD");
+        }
+      } else if (name === "mediaPlaying") {
+        if (val === "on") {
+          setVoiceActivity("sfx", "PLAYING TACTICAL AUDIO SFX");
+        } else {
+          setVoiceActivity("idle", "LISTENING · SPEAK OR USE DTMF KEYPAD");
+        }
+      }
+    }
+  }
+
+  // --- Primary Call Flow (Real Twilio WebRTC -> ElevenLabs v4 Conversation Relay!) ---
+  function updateCallButtonsUI() {
+    const primary = el("primaryCallBtn");
+    const label = el("primaryCallLabel");
+    const muteBtn = el("muteMicBtn");
+
+    if (activeWebRtcCall) {
+      primary.classList.add("hangup");
+      label.textContent = "END EMERGENCY CALL";
+      muteBtn.classList.remove("hidden");
+      el("callModeLabel").textContent = "Twilio WebRTC · ElevenLabs v4";
+    } else if (simConnected) {
+      primary.classList.remove("hangup");
+      label.textContent = "SWITCH TO LIVE WEBRTC VOICE";
+      muteBtn.classList.add("hidden");
+      el("callModeLabel").textContent = "Judge Text Simulator";
+    } else {
+      primary.classList.remove("hangup");
+      label.textContent = "ANSWER INCOMING SIGNAL";
+      muteBtn.classList.add("hidden");
+      el("callModeLabel").textContent = bootstrap?.twilio?.webrtcConfigured
+        ? "Twilio WebRTC Ready"
+        : "Simulator Mode";
+    }
+  }
+
+  async function togglePrimaryCall() {
+    stopAudition();
+    if (activeWebRtcCall) {
+      activeWebRtcCall.disconnect();
+      return;
+    }
+
+    if (!bootstrap?.twilio?.webrtcConfigured || typeof window.Twilio?.Device !== "function") {
+      showBanner(
+        "Twilio WebRTC is not configured on this server — opening Judge Text Simulator.",
+        "amber",
+      );
+      el("judgeDrawer").classList.remove("hidden");
+      connectSimulator();
+      return;
+    }
+
+    if (simConnected) disconnectSimulator();
+
+    try {
+      setVoiceActivity("sfx", "CONNECTING TWILIO CONVERSATION RELAY...");
+      el("primaryCallLabel").textContent = "CONNECTING...";
+
+      const res = await fetch("/api/voice-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identity: OPERATOR_KEY }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to fetch Voice token.");
+
+      if (!twilioDevice) {
+        twilioDevice = new window.Twilio.Device(data.token, {
+          codecPreferences: ["opus", "pcmu"],
+          logLevel: 2,
+        });
+      } else {
+        twilioDevice.updateToken(data.token);
+      }
+
+      const call = await twilioDevice.connect({
+        params: {
+          callerKey: OPERATOR_KEY,
+          entryMode: "webrtc",
+          scenarioId: selectedScenarioId,
+        },
+      });
+      activeWebRtcCall = call;
+      micMuted = false;
+      el("muteMicBtn").textContent = "Mute Mic";
+      updateCallButtonsUI();
+
+      call.on("accept", () => {
+        setVoiceActivity("agent", "CONNECTED · ELEVENLABS v4 VOICE LIVE");
+        showBanner("◉ LIVE TWILIO CALL CONNECTED — Listen closely & check your manual!", "emerald", 5000);
+        if (operatorState) renderOperatorState(operatorState);
+      });
+
+      call.on("disconnect", () => {
+        activeWebRtcCall = null;
+        micMuted = false;
+        setVoiceActivity("idle", "CALL ENDED · CLICK ANSWER FOR A NEW PROCEDURAL SIGNAL");
+        updateCallButtonsUI();
+        if (operatorState) renderOperatorState(operatorState);
+      });
+
+      call.on("error", (err) => {
+        activeWebRtcCall = null;
+        setVoiceActivity("idle", "SIGNAL ERROR — TRY RECONNECTING");
+        showBanner(`Twilio WebRTC error: ${err?.message || err}`, "crimson", 7000);
+        updateCallButtonsUI();
+      });
+    } catch (err) {
+      setVoiceActivity("idle", "UNABLE TO CONNECT VOICE CHANNEL");
+      showBanner(err instanceof Error ? err.message : String(err), "crimson", 7000);
+      updateCallButtonsUI();
+    }
+  }
+
+  function toggleMute() {
+    if (!activeWebRtcCall) return;
+    micMuted = !micMuted;
+    activeWebRtcCall.mute(micMuted);
+    el("muteMicBtn").textContent = micMuted ? "Unmute Mic" : "Mute Mic";
+  }
+
+  // --- DTMF Keypad ---
+  function sendKeypadDigit(digit) {
+    // Tactile LCD readout
+    if (digit === "#" || digit === "*") {
+      keypadBuffer = digit === "*" ? "* JAM" : `${keypadBuffer}#`;
+    } else {
+      keypadBuffer = `${keypadBuffer}${digit}`.slice(-4);
+    }
+    el("keypadLcd").textContent = keypadBuffer || "READY";
+    window.clearTimeout(keypadClearTimer);
+    keypadClearTimer = window.setTimeout(() => {
+      keypadBuffer = "";
+      el("keypadLcd").textContent = "READY";
+    }, 2400);
+
+    if (activeWebRtcCall) {
+      activeWebRtcCall.sendDigits(digit);
+      return;
+    }
+    if (simConnected && simWs && simWs.readyState === WebSocket.OPEN) {
+      simWs.send(JSON.stringify({ type: "dtmf", digit }));
+      return;
+    }
+    showBanner("Answer the incoming call first to transmit live DTMF tones!", "amber", 3500);
+  }
+
+  // --- Mission Switching & Fresh Procedural Seed ---
+  async function switchScenario(scenarioId) {
+    selectedScenarioId = scenarioId;
+    if (activeWebRtcCall) {
+      activeWebRtcCall.disconnect();
+    }
+    if (simConnected) {
+      disconnectSimulator();
+    }
+    el("debriefModal").classList.add("hidden");
+    const res = await fetch("/api/mission/new", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identity: state.selectedCallerKey || DEFAULT_CALLER_KEY }),
+      body: JSON.stringify({ callerKey: OPERATOR_KEY, scenarioId }),
     });
-    const data = await tokenRes.json();
-    if (!tokenRes.ok) {
-      throw new Error(data.error || "Could not obtain Twilio Voice token.");
+    const data = await res.json();
+    if (data.operatorState) {
+      lastDebriefMissionId = null;
+      renderOperatorState(data.operatorState);
+      showBanner(
+        `Loaded fresh procedural mission: ${data.operatorState.activeMission.seedCode}. Click ANSWER INCOMING SIGNAL!`,
+        "emerald",
+        4000,
+      );
     }
-
-    if (state.twilioDevice) {
-      state.twilioDevice.destroy();
-    }
-
-    const device = new window.Twilio.Device(data.token, {
-      logLevel: 1,
-      codecPreferences: ["opus", "pcmu"],
-    });
-    state.twilioDevice = device;
-
-    device.on("error", (err) => {
-      el.webrtcStatus.textContent = `Twilio Device error: ${err.message}`;
-      el.btnWebRtcCall.disabled = false;
-      el.btnWebRtcHangup.disabled = true;
-    });
-
-    const call = await device.connect({
-      params: {
-        callerKey: data.identity,
-        entryMode: "webrtc",
-        startingExtension: String(startingExtension || "0"),
-      },
-    });
-    state.activeWebRtcCall = call;
-
-    call.on("accept", () => {
-      el.webrtcStatus.textContent = "LIVE CALL CONNECTED — Twilio WebRTC + ElevenLabs v4 Character Cast!";
-      el.btnWebRtcHangup.disabled = false;
-    });
-
-    call.on("disconnect", () => {
-      el.webrtcStatus.textContent = "Call ended. Your Case Board memory is saved for your next call!";
-      state.activeWebRtcCall = null;
-      el.btnWebRtcCall.disabled = false;
-      el.btnWebRtcHangup.disabled = true;
-    });
-
-    call.on("error", (err) => {
-      el.webrtcStatus.textContent = `Call error: ${err.message}`;
-    });
-  } catch (err) {
-    el.webrtcStatus.textContent = err instanceof Error ? err.message : String(err);
-    el.btnWebRtcCall.disabled = false;
-  }
-}
-
-function hangupWebRtcCall() {
-  if (state.activeWebRtcCall) {
-    state.activeWebRtcCall.disconnect();
-  }
-  if (state.twilioDevice) {
-    state.twilioDevice.disconnectAll();
-  }
-}
-
-// --- Local Conversation Relay Protocol Simulator ---
-function toggleSimulator(isReconnect = false) {
-  if (state.simWs && !isReconnect) {
-    state.simWs.close();
-    return;
   }
 
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/ws/conversation-relay?simulator=1`);
-  state.simWs = ws;
-
-  if (!isReconnect || !state.simSessionId) {
-    state.simSessionId = `VX_SIM_${Date.now()}`;
-  }
-
-  ws.onopen = () => {
-    el.simStatus.textContent = isReconnect ? "SIM: RECONNECTED" : "SIM: CONNECTED";
-    el.btnSimConnect.textContent = "End Simulator Call";
-    el.simPromptInput.disabled = false;
-    el.btnSimSend.disabled = false;
-    el.btnSimInterrupt.disabled = false;
-    el.btnSimReconnect.disabled = false;
-    const hasSpeechRec = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
-    el.btnSimMic.disabled = !hasSpeechRec;
-    if (!hasSpeechRec) {
-      el.btnSimMic.title = "Browser SpeechRecognition unavailable (works in Chrome/Edge)";
+  // --- Judge Drawer: Protocol Simulator (Clean JSON, zero robotic browser TTS!) ---
+  function connectSimulator(isReconnect = false) {
+    if (simWs && simWs.readyState === WebSocket.OPEN) {
+      simWs.close();
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/simulator`);
+    simWs = ws;
+    if (!isReconnect || !simSessionId) {
+      simSessionId = `sim_${Date.now()}`;
     }
 
-    const setupFrame = {
-      type: "setup",
-      sessionId: state.simSessionId,
-      accountSid: "AC_LOCAL_SIMULATOR",
-      callSid: `CA_SIM_${Date.now()}`,
-      from: state.selectedCallerKey || DEFAULT_CALLER_KEY,
-      to: state.bootstrap?.twilio?.phoneNumber || "+15551947501",
-      callType: "SIMULATOR",
-      direction: "inbound",
-      connectionType: isReconnect ? "reconnect" : "initial",
-      ...(isReconnect ? { reconnectAttempt: 1 } : {}),
-      customParameters: {
-        callerKey: state.selectedCallerKey || DEFAULT_CALLER_KEY,
-        entryMode: "simulator",
-        startingExtension: "0",
-      },
-    };
-    ws.send(JSON.stringify(setupFrame));
+    ws.addEventListener("open", () => {
+      simConnected = true;
+      el("simConnectBtn").textContent = "Disconnect Simulator";
+      el("simTextInput").disabled = false;
+      el("simSendBtn").disabled = false;
+      el("simInterruptBtn").disabled = false;
+      el("simReconnectBtn").disabled = false;
+      updateCallButtonsUI();
 
-    // Flush any queued prompt/DTMF action triggered while the WebSocket was opening.
-    const pending = state.simPendingActions.splice(0);
-    for (const action of pending) {
-      setTimeout(action, 150);
-    }
-  };
+      ws.send(
+        JSON.stringify({
+          type: "setup",
+          sessionId: simSessionId,
+          callSid: `CA_SIM_${Date.now()}`,
+          from: OPERATOR_KEY,
+          to: "+10000000000",
+          direction: "inbound",
+          connectionType: isReconnect ? "reconnect" : "initial",
+          reconnectAttempt: isReconnect ? 1 : 0,
+          customParameters: {
+            callerKey: OPERATOR_KEY,
+            entryMode: "simulator",
+            scenarioId: selectedScenarioId,
+          },
+        }),
+      );
+    });
 
-  ws.onmessage = (evt) => {
-    let frame;
-    try {
-      frame = JSON.parse(evt.data);
-    } catch {
-      return;
-    }
-
-    el.simLastFrame.textContent = JSON.stringify(frame).slice(0, 140);
-
-    if (frame.type === "play" && frame.source) {
-      const audio = new Audio(frame.source);
-      audio.volume = 0.55;
-      audio.play().catch(() => {});
-    }
-
-    if (frame.type === "text") {
-      if (!state.simCurrentBuffer) {
-        state.simTurnStartedAt = Date.now();
+    ws.addEventListener("message", (evt) => {
+      let msg;
+      try {
+        msg = JSON.parse(evt.data);
+      } catch {
+        return;
       }
-      state.simCurrentBuffer += frame.token || "";
-      state.simStreamingText = state.simCurrentBuffer;
-      renderTranscript();
-      if (frame.last) {
-        speakCharacterText(state.simCurrentBuffer);
-        state.simCurrentBuffer = "";
-        state.simStreamingText = "";
+      if (msg.type === "play" && msg.source) {
+        setVoiceActivity("sfx", "PLAYING SFX");
+        const sfx = new Audio(msg.source);
+        sfx.volume = 0.7;
+        void sfx.play().catch(() => {});
+        setTimeout(() => setVoiceActivity("idle", "SIMULATOR LIVE"), 1100);
+      } else if (msg.type === "text" && msg.last) {
+        setVoiceActivity("idle", "SIMULATOR LIVE · TYPE COMMAND OR PRESS KEYPAD");
       }
+    });
+
+    ws.addEventListener("close", () => {
+      simConnected = false;
+      el("simConnectBtn").textContent = "Connect Text Simulator";
+      el("simTextInput").disabled = true;
+      el("simSendBtn").disabled = true;
+      el("simInterruptBtn").disabled = true;
+      el("simReconnectBtn").disabled = true;
+      updateCallButtonsUI();
+    });
+  }
+
+  function disconnectSimulator() {
+    if (simWs) {
+      simWs.close();
+      simWs = null;
     }
-  };
-
-  ws.onclose = () => {
-    if (state.simWs === ws) {
-      state.simWs = null;
-      state.simCurrentBuffer = "";
-      state.simStreamingText = "";
-      stopMicCapture();
-      el.simStatus.textContent = "SIM: IDLE";
-      el.btnSimConnect.textContent = "Start Simulator Call";
-      el.simPromptInput.disabled = true;
-      el.btnSimSend.disabled = true;
-      el.btnSimMic.disabled = true;
-      el.btnSimInterrupt.disabled = true;
-      el.btnSimReconnect.disabled = true;
-    }
-  };
-}
-
-function sendSimulatorPrompt(text, lang) {
-  if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) {
-    state.simPendingActions.push(() => sendSimulatorPrompt(text, lang));
-    if (!state.simWs || state.simWs.readyState === WebSocket.CLOSED) {
-      toggleSimulator(false);
-    }
-    return;
-  }
-  state.simCurrentBuffer = "";
-  state.simStreamingText = "";
-  state.simWs.send(
-    JSON.stringify({
-      type: "prompt",
-      voicePrompt: text,
-      lang: lang || el.simLang.value || "en-US",
-      last: true,
-    }),
-  );
-}
-
-function sendDtmfDigits(digits) {
-  el.dtmfReadout.textContent = `Sent DTMF: ${digits}`;
-  if (state.activeWebRtcCall) {
-    state.activeWebRtcCall.sendDigits(digits);
-    return;
-  }
-  // If real Twilio WebRTC is configured and user hasn't explicitly opened the
-  // local simulator, connect the REAL Twilio ElevenLabs v4 voice call directly
-  // (never silently fall back to robotic browser speechSynthesis!).
-  if (
-    state.bootstrap?.twilio?.webrtcConfigured &&
-    (!state.simWs || state.simWs.readyState !== WebSocket.OPEN)
-  ) {
-    const validExts = ["0", "204", "312", "409", "501"];
-    const startExt = validExts.includes(digits) ? digits : "0";
-    void startWebRtcCall(startExt);
-    return;
-  }
-  if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) {
-    state.simPendingActions.push(() => sendDtmfDigits(digits));
-    if (!state.simWs || state.simWs.readyState === WebSocket.CLOSED) {
-      toggleSimulator(false);
-    }
-    return;
-  }
-  for (const ch of digits) {
-    state.simWs.send(JSON.stringify({ type: "dtmf", digit: ch }));
-  }
-}
-
-function stopMicCapture() {
-  if (state.micRecognition) {
-    try {
-      state.micRecognition.stop();
-    } catch {
-      // ignore already-stopped recognition
-    }
-    state.micRecognition = null;
-  }
-  state.micListening = false;
-  if (el.btnSimMic) {
-    el.btnSimMic.classList.remove("btn-mic-active");
-    el.btnSimMic.textContent = "🎤 Talk";
-  }
-}
-
-function toggleMicCapture() {
-  if (state.micListening) {
-    stopMicCapture();
-    return;
-  }
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRec) return;
-
-  // If a character is currently speaking, speaking into the mic triggers a real barge-in interrupt!
-  if (window.speechSynthesis?.speaking || state.simCurrentBuffer) {
-    triggerSimInterrupt();
+    simConnected = false;
+    updateCallButtonsUI();
   }
 
-  const recognition = new SpeechRec();
-  recognition.lang = el.simLang.value || state.currentCase?.activeLanguage || "en-US";
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  state.micRecognition = recognition;
-  state.micListening = true;
-  el.btnSimMic.classList.add("btn-mic-active");
-  el.btnSimMic.textContent = "● Listening…";
-
-  recognition.onresult = (event) => {
-    let transcript = "";
-    let isFinal = false;
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      transcript += event.results[i][0].transcript;
-      if (event.results[i].isFinal) isFinal = true;
-    }
-    el.simPromptInput.value = transcript.trim();
-    if (isFinal && transcript.trim()) {
-      const spoken = transcript.trim();
-      el.simPromptInput.value = "";
-      stopMicCapture();
-      sendSimulatorPrompt(spoken, recognition.lang);
-    }
-  };
-
-  recognition.onerror = () => {
-    stopMicCapture();
-  };
-
-  recognition.onend = () => {
-    stopMicCapture();
-  };
-
-  recognition.start();
-}
-
-function triggerSimInterrupt() {
-  if (!state.simWs || state.simWs.readyState !== WebSocket.OPEN) return;
-  if (window.speechSynthesis) window.speechSynthesis.cancel();
-  const partial =
-    state.simCurrentBuffer.slice(0, Math.max(12, Math.floor(state.simCurrentBuffer.length / 2))) ||
-    "Look, Detective, I swear I never";
-  const elapsed = state.simTurnStartedAt ? Date.now() - state.simTurnStartedAt : 420;
-  state.simWs.send(
-    JSON.stringify({
-      type: "interrupt",
-      utteranceUntilInterrupt: partial.trim(),
-      durationUntilInterruptMs: elapsed,
-    }),
-  );
-  state.simCurrentBuffer = "";
-  state.simStreamingText = "";
-}
-
-function wireHandlers() {
-  el.callerSelect.addEventListener("change", () => {
-    void loadCase(el.callerSelect.value);
-  });
-
-  el.btnResetCase.addEventListener("click", async () => {
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
-    hangupWebRtcCall();
-    if (state.simWs) {
-      state.simWs.close();
-      state.simWs = null;
-    }
-    state.simCurrentBuffer = "";
-    state.simStreamingText = "";
-    setVoiceActivity("", "LINE IDLE — Case reset cleanly");
-    const key = state.selectedCallerKey || DEFAULT_CALLER_KEY;
-    const res = await fetch(`/api/cases/${encodeURIComponent(key)}/reset`, { method: "POST" });
-    state.currentCase = await res.json();
-    renderAll();
-  });
-
-  el.btnWebRtcCall.addEventListener("click", () => void startWebRtcCall());
-  el.btnWebRtcHangup.addEventListener("click", hangupWebRtcCall);
-
-  // Clicking a ▶ Voice button previews the character's ElevenLabs studio voice;
-  // clicking anywhere else on the card connects/patches to that extension.
-  el.extensionList.addEventListener("click", (evt) => {
-    const previewBtn = evt.target.closest("[data-preview-ext]");
-    if (previewBtn) {
-      evt.stopPropagation();
-      const pExt = previewBtn.getAttribute("data-preview-ext");
-      if (pExt) toggleVoicePreview(pExt);
+  // --- Judge Drawer: Outbound PSTN Call ---
+  async function triggerOutbound() {
+    const to = el("outboundPhoneInput").value.trim();
+    const pin = el("outboundPinInput").value.trim();
+    const status = el("outboundStatus");
+    if (!to) {
+      status.textContent = "Enter an E.164 phone number (e.g. +14155550199).";
       return;
     }
-    const card = evt.target.closest("[data-patch-ext]");
-    if (!card) return;
-    const ext = card.getAttribute("data-patch-ext");
-    if (ext) sendDtmfDigits(ext);
-  });
-
-  el.dtmfKeypad.addEventListener("click", (evt) => {
-    const btn = evt.target.closest("button[data-digit]");
-    if (!btn) return;
-    const digit = btn.getAttribute("data-digit");
-    if (digit) sendDtmfDigits(digit);
-  });
-
-  el.btnSimConnect.addEventListener("click", () => toggleSimulator(false));
-  el.btnSimMic.addEventListener("click", () => toggleMicCapture());
-  el.btnSimInterrupt.addEventListener("click", () => triggerSimInterrupt());
-
-  el.btnSimReconnect.addEventListener("click", () => {
-    if (!state.simWs) return;
-    const prev = state.simWs;
-    state.simWs = null;
-    prev.close();
-    setTimeout(() => toggleSimulator(true), 200);
-  });
-
-  el.simPromptForm.addEventListener("submit", (evt) => {
-    evt.preventDefault();
-    const text = el.simPromptInput.value.trim();
-    if (!text) return;
-    el.simPromptInput.value = "";
-    sendSimulatorPrompt(text, el.simLang.value);
-  });
-
-  el.quickPrompts.addEventListener("click", (evt) => {
-    const btn = evt.target.closest("button");
-    if (!btn) return;
-    const dtmf = btn.getAttribute("data-dtmf");
-    if (dtmf) {
-      sendDtmfDigits(dtmf);
-      return;
-    }
-    const prompt = btn.getAttribute("data-prompt");
-    const lang = btn.getAttribute("data-lang") || "en-US";
-    if (prompt) {
-      el.simLang.value = lang;
-      sendSimulatorPrompt(prompt, lang);
-    }
-  });
-
-  el.outboundForm.addEventListener("submit", async (evt) => {
-    evt.preventDefault();
-    el.outboundStatus.textContent = "Placing Twilio outbound informant call…";
+    status.textContent = "Placing Twilio outbound emergency call...";
     try {
       const res = await fetch("/api/outbound-call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phoneNumber: el.outboundPhone.value.trim(),
-          pin: el.outboundPin.value.trim(),
-        }),
+        body: JSON.stringify({ to, pin, scenarioId: selectedScenarioId }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Outbound call failed.");
-      }
-      el.outboundStatus.textContent = `Ringing your phone now! (CallSid: ${data.callSid})`;
-      if (data.callerKey) {
-        await loadCase(data.callerKey);
-      }
+      if (!res.ok) throw new Error(data.error || "Outbound call failed.");
+      status.textContent = `Ringing! CallSid ${data.callSid} (${data.remainingToday} left today)`;
     } catch (err) {
-      el.outboundStatus.textContent = err instanceof Error ? err.message : String(err);
+      status.textContent = err instanceof Error ? err.message : String(err);
     }
-  });
-}
+  }
 
-void init();
+  // --- SSE Real-Time Subscription ---
+  function connectSse() {
+    const es = new EventSource(`/api/events?callerKey=${encodeURIComponent(OPERATOR_KEY)}`);
+    es.addEventListener("hello", () => {
+      el("sseStatusLabel").textContent = "SSE: Live";
+    });
+    es.addEventListener("operator_state", (evt) => {
+      try {
+        const next = JSON.parse(evt.data);
+        renderOperatorState(next);
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("leaderboard", (evt) => {
+      try {
+        renderLeaderboard(JSON.parse(evt.data));
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("telemetry", (evt) => {
+      try {
+        prependTelemetry(JSON.parse(evt.data));
+      } catch {
+        // ignore
+      }
+    });
+    es.onerror = () => {
+      el("sseStatusLabel").textContent = "SSE: Reconnecting...";
+    };
+  }
+
+  // --- Wire UI Controls ---
+  function bindEvents() {
+    el("primaryCallBtn").addEventListener("click", () => void togglePrimaryCall());
+    el("muteMicBtn").addEventListener("click", toggleMute);
+    el("newSeedBtn").addEventListener("click", () => void switchScenario(selectedScenarioId));
+
+    document.querySelectorAll(".manual-tab").forEach((btn) => {
+      btn.addEventListener("click", () => selectManualTab(btn.dataset.tab));
+    });
+
+    el("keypadGrid").querySelectorAll(".dtmf-key").forEach((btn) => {
+      btn.addEventListener("click", () => sendKeypadDigit(btn.dataset.digit));
+    });
+
+    // Keyboard shortcuts for DTMF when not typing in an input
+    window.addEventListener("keydown", (evt) => {
+      if (evt.target && ["INPUT", "TEXTAREA"].includes(evt.target.tagName)) return;
+      if (/^[0-9*#]$/.test(evt.key) && (activeWebRtcCall || simConnected)) {
+        sendKeypadDigit(evt.key);
+      }
+    });
+
+    el("openJudgeDrawerBtn").addEventListener("click", () => {
+      el("judgeDrawer").classList.remove("hidden");
+    });
+    el("closeJudgeDrawerBtn").addEventListener("click", () => {
+      el("judgeDrawer").classList.add("hidden");
+    });
+
+    el("closeDebriefBtn").addEventListener("click", () => {
+      el("debriefModal").classList.add("hidden");
+    });
+    el("nextMissionBtn").addEventListener("click", () => {
+      const order = ["meridian", "metro", "beacon"];
+      const next = order[(order.indexOf(selectedScenarioId) + 1) % order.length];
+      void switchScenario(next);
+    });
+
+    el("outboundCallBtn").addEventListener("click", () => void triggerOutbound());
+
+    el("simConnectBtn").addEventListener("click", () => {
+      if (simConnected) disconnectSimulator();
+      else connectSimulator(false);
+    });
+
+    el("simInterruptBtn").addEventListener("click", () => {
+      if (!simConnected || !simWs) return;
+      simWs.send(
+        JSON.stringify({
+          type: "interrupt",
+          utteranceUntilInterrupt: "I'm grabbing the wrong wire",
+          durationUntilInterruptMs: 920,
+        }),
+      );
+    });
+
+    el("simReconnectBtn").addEventListener("click", () => {
+      if (!simSessionId) return;
+      connectSimulator(true);
+    });
+
+    el("simForm").addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      const input = el("simTextInput");
+      const text = input.value.trim();
+      if (!text || !simConnected || !simWs) return;
+      simWs.send(
+        JSON.stringify({
+          type: "prompt",
+          voicePrompt: text,
+          lang: operatorState?.activeMission?.activeLanguage || "en-US",
+          last: true,
+        }),
+      );
+      input.value = "";
+    });
+
+    el("wipeOperatorBtn").addEventListener("click", async () => {
+      const res = await fetch("/api/mission/wipe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callerKey: OPERATOR_KEY }),
+      });
+      const data = await res.json();
+      if (data.operatorState) {
+        lastDebriefMissionId = null;
+        renderOperatorState(data.operatorState);
+        showBanner("Operator stats reset cleanly.", "amber", 3000);
+      }
+    });
+  }
+
+  async function init() {
+    initWaveformBars();
+    bindEvents();
+
+    const res = await fetch(`/api/bootstrap?callerKey=${encodeURIComponent(OPERATOR_KEY)}`);
+    bootstrap = await res.json();
+
+    renderManualTables();
+    renderAuditionButtons();
+    renderOperatorState(bootstrap.operatorState);
+    renderLeaderboard(bootstrap.leaderboard);
+    updateCallButtonsUI();
+
+    // Populate Judge Tools stack summary
+    const pills = [
+      `LLM: ${bootstrap.llm.provider} (${bootstrap.llm.model})`,
+      `TTS: ${bootstrap.ttsProvider} v4`,
+      `STT: Deepgram nova-3-general (multi)`,
+      `WebRTC: ${bootstrap.twilio.webrtcConfigured ? "LIVE" : "Off"}`,
+      `PSTN: ${bootstrap.twilio.pstnConfigured ? "LIVE" : "WebRTC Mode"}`,
+    ];
+    el("stackPills").innerHTML = pills
+      .map((p) => `<span class="stack-pill">${escapeHtml(p)}</span>`)
+      .join("");
+
+    el("pstnPhoneLine").textContent = bootstrap.twilio.phoneNumber
+      ? `Dial-in PSTN Phone Number: ${bootstrap.twilio.phoneNumber}`
+      : "Browser WebRTC Voice SDK is live right now (add TWILIO_PHONE_NUMBER for direct PSTN dial-in).";
+
+    if (bootstrap.outboundPinRequired) {
+      el("outboundPinInput").classList.remove("hidden");
+    }
+
+    (bootstrap.recentTelemetry || []).forEach((ev) => prependTelemetry(ev));
+
+    connectSse();
+    clockInterval = setInterval(updateCountdownClock, 250);
+  }
+
+  void init().catch((err) => {
+    showBanner(`Failed to initialize DEAD SIGNAL terminal: ${err.message}`, "crimson", 0);
+  });
+})();

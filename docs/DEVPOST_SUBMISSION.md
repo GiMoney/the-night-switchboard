@@ -1,73 +1,51 @@
-# Devpost Submission Kit — The Night Switchboard
+# DEAD SIGNAL — Devpost Submission Kit
 
-Use this checklist and copy kit to request your Twilio promo code, record your sub-3-minute YouTube video, and submit cleanly before **January 25, 2027 @ 5:00 PM PT**.
-
----
-
-## 1. Twilio $25 Promo Code Form Blurb
-
-Form URL (confirmed by hackathon manager): `https://forms.gle/uZXYCduqDdz7wAm48`
-
-> **Track 2 (The Voice-First NPC):** *The Night Switchboard* is a 1947 hotel mystery played entirely over a live Twilio Conversation Relay phone call, where callers dial room extensions via voice or DTMF to interrogate five distinct suspects whose TTS voices, accents, and French/English languages switch live mid-call. It uses Conversation Relay's `config` messages, barge-in interruption tracking, ElevenLabs v4 audio tags, tool calling, outbound informant callbacks, and persistent cross-call caller memory.
+**Track:** Track 2 — The Voice-First NPC  
+**Live Demo URL (1-Click Browser WebRTC Call + Judge Tools):** `https://the-night-switchboard.onrender.com`  
+**Public Open-Source Repo (MIT):** `https://github.com/GiMoney/the-night-switchboard`
 
 ---
 
-## 2. Devpost Submission Text Draft
+## Tagline (Short Description)
+An asymmetric co-op phone thriller (*Firewatch* × *Keep Talking and Nobody Explodes*) where you interrupt a panicked survivor mid-sentence, punch DTMF codes to unseal blast doors, jam a British villain hijacking your line, and speak French to pop the final airlock—all on one live Twilio Conversation Relay call.
+
+---
+
+## Project Story (Copy-Paste into Devpost)
 
 ### Inspiration
-Most voice AI demos wrap a single generic chatbot around a phone line. For Track 2 (The Voice-First NPC), we wanted an experience where **the telephone itself is the world**: a 1947 storm-locked hotel switchboard where you never hang up, never hear robotic menus, and every extension you dial connects you live to another suspect hiding a secret.
+We asked: *what makes someone genuinely **want** to pick up a phone call—and immediately call back?*  
+A chatbot reading trivia over TTS doesn't need a phone. **Asymmetric co-op tension** (*Keep Talking and Nobody Explodes* meets *Firewatch*) is *born* for a live phone line: the AI character trapped inside a failing bunker can see the room, hear the alarms, and reach for live wires—while **you** hold the Emergency Override Manual and telephone keypad.
 
 ### What It Does
-**The Night Switchboard** drops callers into **Hotel Bellweather at 1:14 AM on November 14, 1947**. Art dealer Arthur Vance has been found sedated inside Penthouse 501 with his sapphire locket missing.
+**DEAD SIGNAL** turns a single unbroken Twilio Conversation Relay call into a 3-stage procedural escape thriller across **3 playable sectors** (*Meridian Archive Vault* with Maya Chen, *Flooded Metro Line 7* with Devon Brooks, and *Blackrock Storm Beacon* with Chief Roy Hale):
+1. **Stage 1 — Breaker Box (Real-Time Barge-In):** The survivor reads a randomized voltage meter (`120V/240V/480V`) and starts grabbing the wrong wire in panic. Interrupting them mid-sentence triggers Twilio's `interrupt` event, stops them cold with a startled `[gasp]`, and awards a **Barge-In Save** before you guide them to cut the safe conduit.
+2. **Stage 2 — Blast Door Cipher (Tactile DTMF):** They read a randomized Sector letter (`A`/`B`/`C`) and 3 stamped digits. You transform the code using your on-screen manual and punch **`CODE + #`** on your keypad (or say it aloud). Our server validates the exact code and triggers a synthesized hydraulic blast-door unlock WAV.
+3. **Stage 2.5 → Stage 3 — Mid-Call Villain Hijack & French Airlock (`config` Voice & Language Switching):** The instant the door opens, static hits the line and **Director Alistair Vance** (`en-GB`) hijacks your call live! Smash **`*`** on your keypad to jam his carrier and route straight to **Colette**, the Parisian French Schneider Airlock (`fr-FR`). Speak the procedural French override word (`OUVRIR`, `LUMIÈRE`, `LIBERTÉ`, or `SÉCURITÉ` — or dial `*9#` backup) to decompress the airlock and switch back to the survivor celebrating outside with your exact **Time Remaining** and **Rank (`S`/`A`/`B`)**.
 
-Callers dial a real Twilio phone number (or pick up the browser receiver via the Twilio Voice JS SDK) and investigate across **five live voice characters on one continuous call**:
-- **Ext. 0 — Mabel (Switchboard Operator):** Reads the 1947 hotel call ledger via tool calls and patches you to any room.
-- **Ext. 204 — Eddie Vance (Indebted Nephew):** Nervous, defensive, and rattled when you interrupt him mid-alibi.
-- **Ext. 312 — Clara Moreau (Parisian Lounge Singer):** Speaks English and switches seamlessly to **French (`fr-FR`) mid-call** when addressed in French or pressed about the real motive.
-- **Ext. 409 — Dr. Julian Croft (British House Physician):** Smooth and composed until you confront him with hard contradictions from Mabel's log and Penthouse 501 forensics.
-- **Ext. 501 — Sergeant Roy Hale (Crime-Scene Detective):** Inspects physical evidence in Penthouse 501 on command and takes your final arrest accusation.
+Every call generates a brand-new procedural Mission Seed and persists your Operator rescue count, streak, fastest escape time, and global leaderboard in SQLite—so survivors recognize returning operators by name and record on future calls.
 
-While you talk, a companion **Live Detective's Case Board** updates in real time via Server-Sent Events—pinning uncovered clues, flashing exposed lies, raising suspect nervousness meters, and displaying live Conversation Relay protocol telemetry and latency. Hang up and call back later, and Mabel remembers your progress.
-
-### How We Built It (Twilio Stack)
-- **Twilio Conversation Relay (`<Connect><ConversationRelay>`):** Real-time speech recognition (`Deepgram nova-3-general` with `transcriptionLanguage="multi"`), expressive TTS (`ElevenLabs v4` with inline audio tags like `[whispering]`, `[gasp]`, `[sighs]`), semantics-aware `turnDetection`, `echoPromptFiltering`, `ignoreBackchannel`, and `applicationReconnect="true"`.
-- **Dynamic Mid-Call Voice & Language Switching (`config`):** Patching extensions via voice (`patch_extension` tool) or telephone keypad (`dtmf` events for `0`, `204`, `312`, `409`, `501`) plays an original synthesized 1947 switchboard ringback WAV via `{"type": "play"}` and atomically updates `voice`, `ttsLanguage`, and room-specific STT `hints` over the same WebSocket without dropping the call.
-- **True Barge-In Interruption Reconciliation (`interrupt`):** Immediately aborts the streaming LLM response via `AbortController`, reconciles stored conversation history to Twilio's exact `utteranceUntilInterrupt`, and injects interruption awareness so suspects react naturally to being cut off.
-- **Twilio Voice JS SDK (WebRTC) + Outbound REST API:** Judges can dial the Twilio phone number, click **Pick Up WebRTC Receiver** directly in the browser, or trigger a live **Outbound Informant Callback** (`client.calls.create`) to their own phone.
-- **Security & Persistence:** `X-Twilio-Signature` validation on both HTTP webhooks and WebSocket upgrades, E.164 prefix + daily rate limits on outbound calls, and SQLite (`node:sqlite`) persistence for cross-call caller memory and reconnect session snapshots.
-
-### Challenges We Ran Into
-- Keeping multi-character conversations accurate when callers interrupt mid-sentence required reconciling streamed tokens with `utteranceUntilInterrupt` so the model never assumes the caller heard words that were cut off.
-- Pre-declaring all four character language profiles (`en-US`, `en-GB`, `en-AU`, `fr-FR`) in `<ConversationRelay>` TwiML ensured mid-call `config` voice and language switches execute cleanly without provider configuration errors.
-
-### What's Next
-- Adding episodic seasonal cases at Hotel Bellweather with procedural suspect graphs.
-- Integrating Twilio Conversation Intelligence operators for post-case detective debrief scorecards.
+### How We Built It with Twilio
+- **Twilio Conversation Relay (2026 GA):** `ElevenLabs v4` curated game voice actors with inline acting tags (`[panting]`, `[gasp]`, `[whispering]`, `[slow, low voice]`), `Deepgram nova-3-general` (`transcriptionLanguage="multi"` + dynamic `hints`), `dtmfDetection`, `interruptSensitivity="medium"`, `turnDetection`, `applicationReconnect="true"`, and `events="config-updated speaker-events"`.
+- **Dynamic Multi-Voice / Multi-Language Switching:** Pre-declares `en-US`, `en-GB`, and `fr-FR` `<Language>` blocks in TwiML and sends live WebSocket `config` messages mid-call to seamlessly switch between 3 studio voice actors on one call.
+- **Original Synthesized Phone Audio (`play`):** Pure-TypeScript 16-bit PCM WAV synthesis generates 6 copyright-free cinematic phone SFX (`/audio/power-up.wav`, `/audio/spark-error.wav`, `/audio/blast-door.wav`, `/audio/hijack-static.wav`, `/audio/airlock-open.wav`, `/audio/incoming-ring.wav`).
+- **Twilio Voice JS SDK (WebRTC) + Outbound PSTN:** Judges worldwide can answer an instant live WebRTC call right in the browser with zero signup—or trigger a real Twilio outbound call to their own mobile phone via `⚙ Judge Tools`.
+- **Production Hardening:** Real-time `StreamingTokenSanitizer` prevents model reasoning tags/XML from triggering ElevenLabs TTS Error `64112`, Twilio `X-Twilio-Signature` validation protects both HTTP and WebSocket endpoints, and SQLite WAL stores cross-call memory, reconnect snapshots, and outbound rate limits.
 
 ---
 
-## 3. Sub-3-Minute YouTube Demo Script (Target: 2:30)
+## 2:35 YouTube Demo Video Script (Show Live Call in First 10 Seconds!)
 
-> **Golden Rule from Devpost:** Show a **real live call working in the first 10–15 seconds**. Start logged in, skip setup screens, cut dead air, and use no copyrighted music.
-
-| Time | Visual (Split Screen: Phone/WebRTC + Case Board) | Live Action / Narration |
-| --- | --- | --- |
-| **0:00 – 0:15** | Split-screen live Case Board + live call connecting immediately. | **Live call picks up right away!** Mabel answers in her 1947 operator voice. *(Caller says)*: *"Mabel, check tonight's switchboard call log."* Watch tool call `check_switchboard_log` pin **Clue #1** (*11:40 PM: Room 409 called 501*) live onto the corkboard! |
-| **0:15 – 0:45** | Highlight the Switchboard Jacks + Telemetry Strip on right. | *(Caller presses **`3` `1` `2`** on keypad — show DTMF events + synthesized ringback WAV + `config` voice switch!)* Clara Moreau answers in her new voice on the **exact same call**. |
-| **0:45 – 1:15** | Zoom briefly on `interrupt` and `language_switch` telemetry badges. | **Cut Clara off mid-sentence** (live barge-in!) and ask in French: *"Bonsoir Clara, quel est le secret du docteur Croft?"* Watch Deepgram `multi` + `config` switch Clara live to **`fr-FR`**, whispering Croft's $40,000 IOU motive in French while **Clue #5** pins live! |
-| **1:15 – 1:45** | Switch to Room `409`; show nervousness meter spike + red contradiction card. | Dial **`4` `0` `9`** → Dr. Croft answers in a British voice. Confront him: *"Mabel's log proves you called 501 at 11:40—you lied!"* Watch `record_contradiction` flash crimson and Croft crack! |
-| **1:45 – 2:10** | Dial `501`; inspect service door latch; accuse Dr. Croft → green **CASE SOLVED** banner! | Dial **`5` `0` `1`** → Sgt. Hale inspects the service door (`J.C.` cufflink pinned!), then accuse Dr. Croft → **Case Solved (Score 90+/100)!** |
-| **2:10 – 2:30** | Quick flash of Architecture Diagram + Outbound Callback trigger + returning-caller memory note. | 20-second voiceover recap: *"Built end-to-end with Twilio Conversation Relay, ElevenLabs v4, Deepgram multi, dynamic `config` voice/language switching, DTMF, WebRTC Voice SDK, and outbound callbacks. Call the number in our submission to try solving Case #501 yourself!"* |
-
----
-
-## 4. Pre-Submission & Post-Deadline Checklist
-
-- [x] Personal GitHub repo created and pushed publicly at `https://github.com/GiMoney/the-night-switchboard` with MIT License visible in GitHub's **About** panel (and `.env` gitignored).
-- [ ] Deploy to Render in 1 click: `https://render.com/deploy?repo=https://github.com/GiMoney/the-night-switchboard` (set `PUBLIC_BASE_URL=https://<your-service>.onrender.com`, `GROQ_API_KEY`, and your Twilio credentials).
-- [ ] Enable Twilio's **Predictive and Generative AI/ML Features Addendum** in Twilio Console → Voice → Settings → Privacy & Security.
-- [ ] Run `npm run setup:twilio` (with `PUBLIC_BASE_URL`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` in `.env`) to auto-create your WebRTC API Key, TwiML App, phone webhook, and `$20` credit guard.
-- [ ] Place a full live test call on PSTN or WebRTC and verify clues update in real time.
-- [ ] Upload your **< 3 minute** public YouTube video.
-- [ ] Submit on [twilio.devpost.com](https://twilio.devpost.com/) with your live phone number and/or hosted WebRTC URL before **Jan 25, 2027 @ 5:00 PM PT**.
-- [ ] **Freeze rule:** Do **not** push changes to the submitted repo, Devpost entry, YouTube video, or live app between **Jan 25 @ 5:00 PM PT** and **Feb 19, 2027** (keep the app live and free through **Feb 16, 2027**).
+- **0:00–0:15 (LIVE CALL HOOK — NO INTRO SLIDES!):**  
+  Screen shows the dark, atmospheric **DEAD SIGNAL** Emergency Relay Terminal. Click **ANSWER INCOMING SIGNAL**. Within 3 seconds, **Maya Chen** (ElevenLabs v4) gasps over live Twilio WebRTC: *"[panting] Oh thank god someone picked up! I'm Maya, locked in Sub-Level 4—480 volts pulsing—I'm grabbing the red wire—"*  
+  You yell mid-sentence: **"WAIT! STOP! DON'T TOUCH RED—CUT COBALT!"**  
+  Show the green **`⚡ BARGE-IN SAVE!`** toast pop instantly, Maya gasping (`[gasp]`), cutting cobalt, and the crisp **power-up SFX** unlocking Stage 2!
+- **0:15–0:55 (STAGE 2 DTMF BLAST DOOR + DIRECTOR VANCE HIJACK):**  
+  Maya reads *"Sector A, digits 4-7-2"*. Camera glances at the **Door Cipher Manual** (`+1 each digit → 583#`), you punch **`5 8 3 #`** on the keypad.  
+  **BOOM** — heavy metallic blast door SFX → sudden **static crackle** → screen flashes **CRIMSON** → **Director Alistair Vance** (`en-GB` velvety British voice) hijacks the exact same call live!
+- **0:55–1:35 (JAMMING VANCE → LIVE FRENCH AIRLOCK → ESCAPE!):**  
+  You talk back briefly to Vance (*"Not today, Vance!"*), then smash **`*` (JAM)** on the keypad. Static sweep → **Colette** answers in velvety **Parisian French (`fr-FR`)**! You read the French word off your terminal (**"Ouvrir!"**) → Colette confirms *"Accès autorisé. Sas ouvert"* → airlock whoosh SFX → voice snaps right back to **Maya (`en-US`)** laughing breathlessly outside with your **S-Rank Debrief Card**!
+- **1:35–2:15 (HOW TWILIO POWERS IT — OPEN `⚙ Judge Tools`):**  
+  Pop open `⚙ Judge Tools` to show the live Conversation Relay telemetry feed (`barge_in_save`, `dtmf`, `sfx_play`, `config-updated` for `en-GB` and `fr-FR`, sub-500ms LLM latency), show the 3 playable procedural sectors + studio voice auditions, and flash the clean architecture diagram.
+- **2:15–2:35 (CALL BACK FACTOR & SIGN-OFF):**  
+  Click **New Seed** to show fresh procedural codes + Operator SQLite streak/leaderboard, show the live URL `https://the-night-switchboard.onrender.com`, and invite judges to answer the signal themselves!

@@ -1,7 +1,7 @@
 {
   "name": "the-night-switchboard",
-  "version": "1.0.0",
-  "description": "The Night Switchboard — A live 1947 multi-character telephone mystery built with Twilio Conversation Relay, dynamic voice & language switching, DTMF extension patching, and persistent cross-call memory.",
+  "version": "2.0.0",
+  "description": "DEAD SIGNAL — An asymmetric co-op phone thriller (Firewatch × Keep Talking and Nobody Explodes) powered by Twilio Conversation Relay, ElevenLabs v4 voice acting, barge-in survival interrupts, tactile DTMF keypad puzzles, live en-GB/fr-FR mid-call voice switching, and procedural missions.",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {

@@ -1,121 +1,91 @@
-# The Night Switchboard
+# DEAD SIGNAL
 
-**A live 1947 multi-character telephone mystery powered by Twilio Conversation Relay.**  
-*Track 2: The Voice-First NPC — Twilio Voice AI Hackathon*
+**An asymmetric co-op phone thriller (*Firewatch* × *Keep Talking and Nobody Explodes*) powered by Twilio Conversation Relay.**
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/GiMoney/the-night-switchboard)
-
-> It's 1:14 AM on November 14, 1947 at **Hotel Bellweather**. Billionaire art dealer Arthur Vance has been found sedated inside Penthouse 501 with his rare Bluebell Sapphire Locket missing—and the storm has cut the roads. Dial in as the investigating detective, press room extensions on your telephone keypad, interrupt lying suspects mid-alibi, switch into French with a Parisian witness, and crack the case before dawn.
-
----
-
-## What Makes It Built for Voice (Not a Chatbot on a Phone Line)
-
-| Twilio Conversation Relay Feature | How It Powers The Night Switchboard |
-| --- | --- |
-| **Dynamic Mid-Call Voice Switching (`config`)** | Patch live between **5 distinct characters & accents** (`0` Mabel, `204` Eddie, `312` Clara, `409` Dr. Croft `en-GB`, `501` Sgt. Hale `en-AU`) on **one unbroken call** without hanging up or dropping the WebSocket. |
-| **Live Bilingual Switching (`multi` STT + `config`)** | Deepgram `nova-3-general` (`transcriptionLanguage="multi"`) + dynamic `fr-FR` TTS switching lets Parisian lounge singer Clara Moreau slip into French mid-call when startled or addressed in French. |
-| **Expressive ElevenLabs v4 Audio Tags** | Uses verified Twilio ElevenLabs v4 voices (`-v4-0.35_0.8`) with inline emotional cues (`[whispering]`, `[gasp]`, `[sighs]`, `[nervously]`, `[clears throat]`). |
-| **True Barge-In Interruption Reconciliation (`interrupt`)** | Aborts streaming LLM tokens via `AbortController`, reconciles SQLite history to Twilio's exact `utteranceUntilInterrupt`, and raises the suspect's nervousness meter so they react in character to being cut off. |
-| **Telephone Keypad Extension Dialing (`dtmf`)** | Press `0` anytime to flash Mabel at the switchboard, or dial `204`, `312`, `409`, or `501` on your phone (or on-screen keypad) to play a synthesized 1947 ringback tone (`{"type": "play"}`) and patch straight into that room. |
-| **Automatic Drop Recovery (`applicationReconnect="true"`)** | Persists active call extension/language snapshots in SQLite keyed by `sessionId` and restores the exact character voice on `connectionType: "reconnect"`. |
-| **Persistent Cross-Call Caller Memory** | Hang up and call back later: Mabel remembers your clues, exposed lies, visit count, and suspect nervousness meters across calls. |
-| **Live Case Board + WebRTC Voice SDK + Outbound Callback** | Real-time SSE web dashboard pins clues from tool calls, lets judges connect directly in the browser via **Twilio Voice JS SDK**, or triggers a live **Outbound Informant Call** (`client.calls.create`) to their phone. |
-| **Production Security & Anti-Fraud Guardrails** | `X-Twilio-Signature` verification on HTTP webhooks & WebSocket upgrades, E.164 prefix allowlists, per-number 24h outbound caps, and max call duration sign-off. |
+> **Live Demo (1-Click Browser WebRTC Voice Call — No Login Required):**  
+> **https://the-night-switchboard.onrender.com**
+>
+> *Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/) — Track 2: The Voice-First NPC · Open Source (MIT)*
 
 ---
 
-## Architecture
+## Why DEAD SIGNAL Must Be a Phone Call
 
-```mermaid
-flowchart LR
-    Caller["PSTN Phone / WebRTC Browser<br/>/ Outbound Callback"] <--> Twilio["Twilio Programmable Voice<br/>+ Conversation Relay<br/>(Deepgram multi + ElevenLabs v4)"]
-    Twilio <-->|"POST /twiml + wss:// /ws/conversation-relay"| Server["Express + WS Server<br/>(Node.js 22 + TypeScript)"]
-    Server <-->|"Streaming + 9 Tool Calls"| LLM["Anthropic Claude / OpenAI<br/>/ Google Gemini / Mock Engine"]
-    Server <--> DB[("SQLite (node:sqlite)<br/>Cross-Call Memory &<br/>Reconnect Snapshots")]
-    Server -->|"SSE /api/events"| Board["1947 Switchboard &<br/>Detective Case Board UI"]
-```
+Most voice bots are just chatbots strapped to TTS. **DEAD SIGNAL** is designed from the ground up around **asymmetric information over a live telephone line**:
 
-For full protocol message sequences and security details, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+- **The AI survivor has the eyes** — trapped inside a sealed hazard chamber, hearing alarms, reading voltage meters and stamped blast-door plates, and panicking under a 4:00 countdown.
+- **You have the Emergency Override Manual & DTMF keypad** — on your browser terminal or mobile phone. The survivor *cannot* see your schematics, and you *cannot* see their room.
+
+Every single Twilio Conversation Relay primitive is core gameplay, not a tech demo gimmick:
+
+| Stage | Gameplay Moment | Twilio Conversation Relay Superpower |
+|---|---|---|
+| **Stage 1 · Breaker Box** | Maya / Devon / Chief Hale reads the live voltage meter and panics—reaching for the **wrong wire** mid-sentence. **Yell to interrupt them** before they touch it, then read the safe color from your schematic table. | **Sub-second barge-in `interrupt`** (awards a **Barge-In Save** bonus!) + **ElevenLabs v4** expressive audio cues (`[panting]`, `[gasp]`, `[whispering]`) + **Deepgram `nova-3-general`** + synthesized `/audio/power-up.wav` & `/audio/spark-error.wav` (`play`). |
+| **Stage 2 · Blast Door Cipher** | Survivor reads the **Sector Letter (A/B/C)** and **3 stamped digits**. Transform the digits using your manual and punch **`CODE + #`** on your keypad (or speak it aloud). | **Real-time `dtmf` keypad decoding** + server-side deterministic physics (zero LLM hallucination) + booming hydraulic `/audio/blast-door.wav` (`play`). |
+| **Stage 2.5 · Signal Hijack** | The instant the blast door opens, **Director Alistair Vance** (chilling British villain) hijacks the live phone call! Smash **`*`** on your keypad (or shout *"Jam signal!"*) to break his carrier. | **Live mid-call `config` voice & language swap** (`en-US` → **`en-GB`**, Edward villain actor) + `/audio/hijack-static.wav` (`play`) + instant `*` DTMF countermeasure. |
+| **Stage 3 · French Airlock** | Jamming Vance routes you to **Colette**, the Parisian French voiceprint lock on the Schneider Auxiliary Airlock. Speak the procedural French passphrase from your terminal (e.g. **`OUVRIR`** / **`LUMIÈRE`**) — or dial **`*9#`** backup — to pop the airlock and switch back to the survivor celebrating outside! | **Live multilingual `fr-FR` `config` swap** (Victoire Parisian actor + Deepgram `multi` hints) → `/audio/airlock-open.wav` → live swap back to survivor **`en-US`** + persistent **SQLite cross-call Operator Record & Leaderboard**. |
 
 ---
 
-## Quick Start (Zero Credits Required to Try Locally)
+## 3 Procedural Playable Sectors (Infinite Replayability)
 
-Requires **Node.js >= 22.13** (uses built-in `node:sqlite`, zero native compilation).
+Every single call generates a fresh randomized **Mission Seed** (different voltage/wire rule, different 3-digit door plate + Sector cipher, and different French override passphrase), plus remembers your **Operator Rescue Count, Streak, and Best Time Left** across calls:
+
+1. **SECTOR 04 · Meridian Archive Vault** — **Maya Chen** (*Emma*, wry/gritty hero) trapped during a Halon oxygen purge.
+2. **TUNNEL 07 · Flooded Metro Line 7** — **Devon Brooks** (*Finn*, fast-talking electrician) trapped in a stalled subway car as river water rises.
+3. **TOWER 09 · Blackrock Storm Beacon** — **Chief Roy Hale** (*Chuck*, gravelly veteran) trapped in an offshore radio tower during a Category-4 lightning surge.
+
+---
+
+## Curated ElevenLabs v4 Voice Cast
+
+All 5 characters use verified `isHighQuality: true` actors from Twilio's official Conversation Relay ElevenLabs catalog (with inline v4 acting tags and studio audition buttons built right into the UI):
+
+| Character | Language | ElevenLabs v4 Voice | Role |
+|---|---|---|---|
+| **Maya Chen** | `en-US` | `dmWfLQZJq7wNPv9WmtiM-v4-0.42_0.85` (Emma) | Sector 04 Field Archivist |
+| **Devon Brooks** | `en-US` | `vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85` (Finn) | Tunnel 07 Transit Electrician |
+| **Chief Roy Hale** | `en-US` | `HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85` (Chuck) | Tower 09 Veteran Engineer |
+| **Director Alistair Vance** | `en-GB` | `goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85` (Edward) | Mid-Call Containment Hijacker |
+| **Colette · Schneider Airlock** | `fr-FR` | `O31r762Gb3WFygrEOGh0-v4-0.48_0.85` (Victoire) | Parisian French Voiceprint Lock |
+
+---
+
+## Architecture Highlights
+
+- **Twilio Conversation Relay (2026 GA):** `ElevenLabs v4`, `Deepgram nova-3-general` (`transcriptionLanguage="multi"`), `dtmfDetection`, `interruptSensitivity="medium"`, `turnDetection`, `turnMinSilence=480`, `echoPromptFiltering`, `ignoreBackchannel`, `applicationReconnect="true"`, `events="config-updated speaker-events"`, and 3 pre-declared `<Language>` blocks (`en-US`, `en-GB`, `fr-FR`).
+- **Real-Time Streaming Token Sanitizer (`src/llm/tokenSanitizer.ts`):** Strips reasoning tags (`<think>...</think>`), malformed XML, and markdown on the fly while preserving ElevenLabs v4 bracket cues (`[panting]`, `[whispering]`, `[gasp]`, `[slow, low voice]`), eliminating TTS Error `64112`.
+- **6 Pure-TypeScript Synthesized Phone SFX (`src/audio/synthWav.ts`):** 100% original, copyright-free 16-bit PCM WAV effects tuned for telephony clarity (`/audio/incoming-ring.wav`, `/audio/power-up.wav`, `/audio/spark-error.wav`, `/audio/blast-door.wav`, `/audio/hijack-static.wav`, `/audio/airlock-open.wav`).
+- **Multi-Provider Streaming LLM Pool (`src/llm/`):** First-class Groq (`qwen/qwen3.8-27b` with automatic 429 fallback across `openai/gpt-oss-20b` & `120b`), Anthropic, OpenAI, Gemini, and a zero-key deterministic Mock engine.
+- **Security & Guardrails (`src/twilio/security.ts`):** `X-Twilio-Signature` validation on both HTTP (`/twiml`, `/connect-action`) and WebSocket (`/ws/conversation-relay`), plus E.164 allowlist + 24h SQLite rate limiting on outbound demo calls.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full protocol diagram and [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md) for the hackathon submission write-up and video script.
+
+---
+
+## Quick Start (Local Development)
 
 ```bash
 npm install
 cp .env.example .env
+# Add GROQ_API_KEY (or ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY) + Twilio credentials
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser:
-1. Without any API keys configured, the server automatically starts with the built-in **deterministic streaming NPC engine** (`LLM_PROVIDER=mock`) and the **Conversation Relay Protocol Simulator** drawer on the right.
-2. Click **Start Simulator Call** (or click the numbered quick-test buttons 1–8) to watch live token streaming, DTMF `312`/`409`/`501` voice switching, French language switching, barge-in interrupts, WebSocket reconnect recovery, and clues pinning live onto the Case Board—for **$0**.
-3. Add a **free, no-credit-card LLM key** to `.env` to switch immediately from `mock` to a live LLM (`LLM_PROVIDER=auto`):
-   - **Groq** *(recommended for live voice — fastest TTFT, 30 RPM / 1,000+ RPD free)*: `GROQ_API_KEY=...` from [console.groq.com/keys](https://console.groq.com/keys)
-   - **Google Gemini AI Studio** *(500 req/day free on `gemini-3.5-flash-lite`)*: `GEMINI_API_KEY=...` from [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
-   - **GitHub Models** *(free with a GitHub PAT)*: set `OPENAI_API_KEY=<PAT>`, `OPENAI_BASE_URL=https://models.github.ai/inference`, and `OPENAI_MODEL=openai/gpt-4.1-mini`
-   - Or use `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / local Ollama (`OPENAI_BASE_URL=http://localhost:11434/v1`).
-
----
-
-## Connecting to Real Twilio Voice Calls
-
-### Step 1: Enable Conversation Relay in Twilio Console
-1. Upgrade your Twilio account (using your hackathon $25 promo code under **Billing → Add more funds → Redeem promo code**; free trial accounts do not include Conversation Relay).
-2. In the Twilio Console, go to **Voice → Settings → Privacy & Security** (or **General Settings**) and accept the **Predictive and Generative AI/ML Features Addendum**.
-
-### Step 2: Expose Your Server Over HTTPS / WSS
-For local development:
-```bash
-ngrok http 3000
-```
-Set `PUBLIC_BASE_URL=https://<your-ngrok-domain>` in `.env` and restart `npm run dev`.  
-For public judging (kept live through **Feb 16, 2027**), deploy with the included `Dockerfile`, `render.yaml`, or `fly.toml`, and set `TWILIO_VALIDATE_SIGNATURE=true`.
-
-### Step 3: Auto-Configure Twilio (One Command)
-Once you have your `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `PUBLIC_BASE_URL` in `.env`, run:
-```bash
-npm run setup:twilio
-```
-This automatically creates your Twilio Standard API Key (`TWILIO_API_KEY_SID` / `TWILIO_API_KEY_SECRET`), creates/updates your TwiML App (`TWILIO_TWIML_APP_SID` → `POST /twiml`), wires your purchased Twilio phone number's Voice webhook to `POST /twiml`, adds a `$20` Usage Trigger credit guard, and writes the SIDs into `.env`.
-
-*(Prefer manual Console setup?)*
-- **PSTN Phone Number:** Buy a number in **Phone Numbers → Manage → Buy a number** and set **A call comes in** to `POST https://<your-domain>/twiml`.
-- **Browser WebRTC (Voice JS SDK):** Create a Standard API Key in **Account → API keys & tokens** and a TwiML App in **Voice → Manage → TwiML Apps** pointing to `POST https://<your-domain>/twiml`.
-
----
-
-## Cast & Hotel Extensions
-
-| Ext. | Character | Accent / Language | Role & Investigation Hook |
-| --- | --- | --- | --- |
-| **0** | **Mabel** | `en-US` | Night switchboard operator; holds the 1947 room-to-room call ledger (`check_switchboard_log`). |
-| **204** | **Eddie Vance** | `en-US` | Arthur's debt-ridden nephew; lies about staying in his room, rattled by interruptions. |
-| **312** | **Clara Moreau** | `en-US` ↔ `fr-FR` | Parisian lounge singer; switches live to French and knows Dr. Croft's hidden motive. |
-| **409** | **Dr. Julian Croft** | `en-GB` | Smooth British house physician; deflects until confronted with hard contradictions. |
-| **501** | **Sergeant Roy Hale** | `en-AU` | Crime-scene detective in Penthouse 501; inspects physical clues and takes your final accusation. |
-
----
-
-## Testing & Verification
+Run the full automated test suite (8 E2E, engine, security, and sanitizer tests):
 
 ```bash
+npm test
 npm run typecheck
 npm run build
-npm test
 ```
 
-The test suite (`tests/*.test.ts`) validates:
-- `<Connect><ConversationRelay>` TwiML attributes, 4 pre-declared `<Language>` blocks, and returning-caller memory greetings
-- `X-Twilio-Signature` validation on HTTP webhooks and WebSocket upgrades
-- Anti-fraud E.164 prefix allowlisting and 24-hour SQLite outbound rate limiting
-- Full live WebSocket Conversation Relay E2E flow: `setup` → streaming tool calls → DTMF `312` voice switch → `fr-FR` language switch → mid-stream `interrupt` truncation → `409` contradiction → WebSocket drop + `applicationReconnect` → `501` forensics & solved accusation
+Provision Twilio WebRTC API Key, TwiML App, phone webhook, and a $20 budget safeguard trigger automatically:
 
----
+```bash
+npm run setup:twilio -- --url https://your-public-domain.onrender.com
+```
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+MIT — see [LICENSE](LICENSE).

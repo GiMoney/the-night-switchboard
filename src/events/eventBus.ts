@@ -1,16 +1,21 @@
 import crypto from "node:crypto";
-import type { CallerCaseState, LiveTelemetryEvent } from "../types/game.js";
+import type {
+  LeaderboardEntry,
+  LiveTelemetryEvent,
+  OperatorState,
+} from "../types/game.js";
 
-export type CaseBoardBroadcast =
+export type TerminalBroadcast =
   | { type: "telemetry"; event: LiveTelemetryEvent }
-  | { type: "case_state"; state: CallerCaseState };
+  | { type: "operator_state"; state: OperatorState }
+  | { type: "leaderboard"; entries: LeaderboardEntry[] };
 
-type Listener = (payload: CaseBoardBroadcast) => void;
+type Listener = (payload: TerminalBroadcast) => void;
 
-export class SwitchboardEventBus {
+export class DeadSignalEventBus {
   private readonly listeners = new Set<Listener>();
   private readonly recentEvents: LiveTelemetryEvent[] = [];
-  private readonly maxRecent = 100;
+  private readonly maxRecent = 120;
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -35,8 +40,12 @@ export class SwitchboardEventBus {
     return event;
   }
 
-  emitCaseState(state: CallerCaseState): void {
-    this.broadcast({ type: "case_state", state });
+  emitOperatorState(state: OperatorState): void {
+    this.broadcast({ type: "operator_state", state });
+  }
+
+  emitLeaderboard(entries: LeaderboardEntry[]): void {
+    this.broadcast({ type: "leaderboard", entries });
   }
 
   getRecentEvents(callerKey?: string): LiveTelemetryEvent[] {
@@ -44,12 +53,12 @@ export class SwitchboardEventBus {
     return this.recentEvents.filter((e) => e.callerKey === callerKey);
   }
 
-  private broadcast(payload: CaseBoardBroadcast): void {
+  private broadcast(payload: TerminalBroadcast): void {
     for (const listener of this.listeners) {
       try {
         listener(payload);
       } catch {
-        // Isolate subscriber errors so a dropped SSE client never disrupts a live phone call.
+        // Isolate dropped SSE client errors from live phone sessions.
       }
     }
   }

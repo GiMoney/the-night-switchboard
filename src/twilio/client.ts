@@ -1,5 +1,6 @@
 import twilio from "twilio";
 import type { AppConfig } from "../config.js";
+import type { ScenarioId } from "../types/game.js";
 
 export interface TwilioCapabilities {
   pstnConfigured: boolean;
@@ -21,16 +22,11 @@ export function getTwilioCapabilities(config: AppConfig): TwilioCapabilities {
   return {
     pstnConfigured,
     webrtcConfigured,
-    smsEnabled: pstnConfigured && config.enableSmsDossier,
+    smsEnabled: pstnConfigured && config.enableSmsDebrief,
     phoneNumber: config.twilioPhoneNumber || null,
   };
 }
 
-/**
- * Issues a short-lived Twilio Access Token with a VoiceGrant so the browser's
- * Twilio Voice JS SDK can connect directly into the exact same TwiML App and
- * Conversation Relay pipeline over WebRTC.
- */
 export function createVoiceAccessToken(
   identity: string,
   config: AppConfig,
@@ -46,7 +42,7 @@ export function createVoiceAccessToken(
     );
   }
 
-  const safeIdentity = identity.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "detective_web";
+  const safeIdentity = identity.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "operator_web";
   const ttlSeconds = 3600;
 
   const AccessToken = twilio.jwt.AccessToken;
@@ -72,9 +68,9 @@ export function createVoiceAccessToken(
   };
 }
 
-export async function triggerOutboundInformantCall(
+export async function triggerOutboundEmergencyCall(
   toE164: string,
-  clueHint: string,
+  scenarioId: ScenarioId,
   config: AppConfig,
 ): Promise<{ callSid: string; status: string }> {
   if (!config.twilioAccountSid || !config.twilioAuthToken || !config.twilioPhoneNumber) {
@@ -85,11 +81,9 @@ export async function triggerOutboundInformantCall(
 
   const client = twilio(config.twilioAccountSid, config.twilioAuthToken);
   const twimlUrl = new URL("/twiml", config.publicBaseUrl);
-  twimlUrl.searchParams.set("entryMode", "outbound-tip");
+  twimlUrl.searchParams.set("entryMode", "outbound-callback");
   twimlUrl.searchParams.set("callerKey", toE164);
-  if (clueHint) {
-    twimlUrl.searchParams.set("clueHint", clueHint.slice(0, 200));
-  }
+  twimlUrl.searchParams.set("scenarioId", scenarioId);
 
   const call = await client.calls.create({
     to: toE164,
@@ -106,13 +100,13 @@ export async function triggerOutboundInformantCall(
   };
 }
 
-export async function sendCaseDossierSms(
+export async function sendRescueDebriefSms(
   toE164: string,
   body: string,
   config: AppConfig,
 ): Promise<{ messageSid: string }> {
-  if (!config.enableSmsDossier) {
-    throw new Error("SMS dossier delivery is disabled (ENABLE_SMS_DOSSIER=false).");
+  if (!config.enableSmsDebrief) {
+    throw new Error("SMS debrief delivery is disabled (ENABLE_SMS_DEBRIEF=false).");
   }
   if (!config.twilioAccountSid || !config.twilioAuthToken || !config.twilioPhoneNumber) {
     throw new Error(

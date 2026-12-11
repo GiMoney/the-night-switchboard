@@ -1,73 +1,51 @@
 import twilio from "twilio";
 import type { AppConfig } from "../config.js";
 import { toWebSocketUrl } from "../config.js";
-import { CHARACTERS, isValidExtension } from "../story/caseData.js";
-import type { CallerCaseState, EntryMode, ExtensionId } from "../types/game.js";
+import { buildOpeningGreeting } from "../game/prompts.js";
+import { isValidScenario, SCENARIOS, VOICE_CAST } from "../game/scenarios.js";
+import type {
+  ActiveMission,
+  EntryMode,
+  OperatorState,
+  ScenarioId,
+} from "../types/game.js";
 
 export interface BuildTwimlOptions {
   config: AppConfig;
   callerKey: string;
-  caseState: CallerCaseState;
+  operator: OperatorState;
+  mission: ActiveMission;
   entryMode: EntryMode;
-  startingExtension?: ExtensionId;
-  clueHint?: string;
-}
-
-export function buildWelcomeGreeting(options: BuildTwimlOptions): string {
-  const { caseState, entryMode, clueHint } = options;
-  const ext = options.startingExtension ?? "0";
-
-  if (entryMode === "outbound-tip") {
-    const tip =
-      clueHint?.trim() ||
-      "watch Doctor Croft in room four oh nine and ask Mabel for the eleven forty call log";
-    return `Psst... Detective? Night bellhop from Hotel Bellweather here on a spare line. You need to hear this fast: ${tip}. Press zero anytime to flash Mabel at the switchboard, or tell me what room you want next.`;
-  }
-
-  if (ext !== "0") {
-    return CHARACTERS[ext].ringGreeting;
-  }
-
-  if (caseState.callCount > 0 && caseState.accusation?.solved) {
-    return `Hotel Bellweather night switchboard, Mabel speaking. Look who called back—the detective who cracked the sapphire locket case with ${caseState.accusation.score} points! Want to replay from scratch or chat with the suspects again?`;
-  }
-
-  if (caseState.callCount > 0 && caseState.clues.length > 0) {
-    const clueWord = caseState.clues.length === 1 ? "clue" : "clues";
-    return `Hotel Bellweather switchboard, Mabel here—welcome back, Detective! You've still got ${caseState.clues.length} ${clueWord} pinned on your case board. Want my call ledger again, or should I plug you into rooms two oh four, three twelve, four oh nine, or five oh one?`;
-  }
-
-  return CHARACTERS["0"].ringGreeting;
 }
 
 /**
- * Generates exact <Response><Connect><ConversationRelay> TwiML conforming to
- * Twilio's 2026 Conversation Relay reference:
- * https://www.twilio.com/docs/voice/twiml/connect/conversationrelay
+ * Generates <Response><Connect><ConversationRelay> TwiML with Twilio's 2026 GA
+ * attributes and all 3 voice-actor languages (en-US, en-GB, fr-FR) pre-declared
+ * so mid-call voice/language swaps work seamlessly with zero Error 64106.
  */
 export function buildConversationRelayTwiml(options: BuildTwimlOptions): string {
-  const { config, callerKey, entryMode, clueHint } = options;
-  const startingExtension: ExtensionId =
-    options.startingExtension && isValidExtension(options.startingExtension)
-      ? options.startingExtension
-      : "0";
-
-  const startChar = CHARACTERS[startingExtension];
+  const { config, callerKey, operator, mission, entryMode } = options;
+  const scenario = SCENARIOS[mission.scenarioId];
+  const survivor = VOICE_CAST[scenario.survivorId];
   const wsUrl = toWebSocketUrl(config.publicBaseUrl, "/ws/conversation-relay");
   const connectActionUrl = `${config.publicBaseUrl}/connect-action`;
 
   const response = new twilio.twiml.VoiceResponse();
   const connect = response.connect({ action: connectActionUrl });
 
-  // Twilio's Node SDK passes all attributes directly to xmlbuilder.
-  // Cast extends the SDK's slightly older TS definitions with 2026 GA attributes.
+  const openingGreeting = buildOpeningGreeting(
+    operator,
+    mission,
+    entryMode === "outbound-callback",
+  );
+
   const relayAttrs: Record<string, string | boolean | number> = {
     url: wsUrl,
-    welcomeGreeting: buildWelcomeGreeting(options),
+    welcomeGreeting: openingGreeting,
     welcomeGreetingInterruptible: "any",
     ttsProvider: config.voices.provider,
-    voice: config.voices.byExtension[startingExtension],
-    ttsLanguage: startChar.ttsLanguage,
+    voice: config.voices.bySpeaker[scenario.survivorId],
+    ttsLanguage: "en-US",
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
     transcriptionLanguage: "multi",
@@ -77,11 +55,11 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     ignoreBackchannel: true,
     echoPromptFiltering: true,
     turnDetection: true,
-    turnMinSilence: 500,
-    speechTimeout: "2000",
+    turnMinSilence: 480,
+    speechTimeout: "1800",
     applicationReconnect: true,
     events: "config-updated speaker-events",
-    hints: startChar.speechHints.join(","),
+    hints: survivor.speechHints.join(","),
   };
 
   if (config.voices.provider === "ElevenLabs") {
@@ -92,63 +70,55 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     relayAttrs as unknown as Parameters<typeof connect.conversationRelay>[0],
   );
 
-  // Pre-declare every language our characters speak so live mid-call `config`
-  // voice/language switching never hits Twilio error 64106.
+  // Pre-declare all 3 mission languages so mid-call switches to Director Vance (en-GB)
+  // and Colette's French Schneider Airlock (fr-FR) never trigger Twilio error 64106.
   relay.language({
     code: "en-US",
     ttsProvider: config.voices.provider,
-    voice:
-      startingExtension === "0" ||
-      startingExtension === "204" ||
-      startingExtension === "312" ||
-      startingExtension === "501"
-        ? config.voices.byExtension[startingExtension]
-        : config.voices.byExtension["0"],
+    voice: config.voices.bySpeaker[scenario.survivorId],
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });
   relay.language({
     code: "en-GB",
     ttsProvider: config.voices.provider,
-    voice: config.voices.byExtension["409"],
+    voice: config.voices.bySpeaker.vance,
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });
   relay.language({
     code: "fr-FR",
     ttsProvider: config.voices.provider,
-    voice: config.voices.claraFrench,
+    voice: config.voices.bySpeaker.colette,
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });
 
-  // Pass structured metadata to the WebSocket `setup.customParameters` payload.
   relay.parameter({ name: "callerKey", value: callerKey });
   relay.parameter({ name: "entryMode", value: entryMode });
-  relay.parameter({ name: "startingExtension", value: startingExtension });
-  if (clueHint) {
-    relay.parameter({ name: "clueHint", value: clueHint.slice(0, 240) });
-  }
+  relay.parameter({ name: "scenarioId", value: mission.scenarioId });
+  relay.parameter({ name: "missionId", value: mission.missionId });
 
   return response.toString();
 }
 
-/**
- * Handles the <Connect action="/connect-action"> webhook after Conversation Relay ends
- * (including graceful handoffData inspection).
- */
+export function resolveRequestedScenario(raw?: string): ScenarioId {
+  const cleaned = (raw ?? "").trim().toLowerCase();
+  return isValidScenario(cleaned) ? cleaned : "meridian";
+}
+
 export function buildConnectActionTwiml(handoffDataRaw?: string): string {
   const response = new twilio.twiml.VoiceResponse();
-  let farewell = "Thank you for calling Hotel Bellweather. Good night, Detective.";
+  let farewell = "Emergency relay channel closed. Stay safe, Operator.";
 
   if (handoffDataRaw) {
     try {
-      const parsed = JSON.parse(handoffDataRaw) as { reason?: string; farewell?: string };
+      const parsed = JSON.parse(handoffDataRaw) as { farewell?: string };
       if (parsed.farewell) {
         farewell = parsed.farewell;
       }
     } catch {
-      // Ignore malformed handoffData and fall back to default farewell.
+      // Fall back to default farewell.
     }
   }
 

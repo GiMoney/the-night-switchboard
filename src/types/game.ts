@@ -1,114 +1,151 @@
-export type ExtensionId = "0" | "204" | "312" | "409" | "501";
+export type ScenarioId = "meridian" | "metro" | "beacon";
+
+export type SpeakerId = "maya" | "devon" | "hale" | "vance" | "colette";
+
+export type WireColor = "red" | "cobalt" | "amber";
+
+export type CipherSector = "A" | "B" | "C";
+
+export type MissionStage =
+  | "stage1_breaker"
+  | "stage2_door"
+  | "stage2_hijack"
+  | "stage3_airlock"
+  | "escaped"
+  | "failed";
 
 export type TtsProviderName = "ElevenLabs" | "Google";
 
-export type SupportedLanguageCode = "en-US" | "en-GB" | "en-AU" | "fr-FR";
+export type SupportedLanguageCode = "en-US" | "en-GB" | "fr-FR";
 
-export type EntryMode = "inbound" | "webrtc" | "outbound-tip" | "simulator";
+export type EntryMode = "inbound" | "webrtc" | "outbound-callback" | "simulator";
 
-export interface CharacterProfile {
-  extension: ExtensionId;
+export interface VoiceCastProfile {
+  speakerId: SpeakerId;
   name: string;
   role: string;
-  roomLabel: string;
-  tagline: string;
+  actorLabel: string;
+  vibe: string;
   ttsLanguage: SupportedLanguageCode;
-  secondaryLanguage?: SupportedLanguageCode;
+  previewUrl: string;
   speechHints: string[];
-  /** Default opening line when patched through to this extension. */
-  ringGreeting: string;
-  /** Shorter line if the detective calls this same room back later. */
-  returnGreeting: string;
-  /** Persona instructions injected into the LLM system prompt. */
-  personaPrompt: string;
-  /** Facts this character knows and can divulge under questioning. */
-  secretsPrompt: string;
-  /** Known false claim (for suspects) that can be contradicted. */
-  alibiClaim?: string;
 }
 
-export interface ClueDefinition {
-  id: string;
+export interface ScenarioDefinition {
+  id: ScenarioId;
+  code: string;
   title: string;
-  shortDetail: string;
-  sourceExtension: ExtensionId;
-  category: "log" | "witness" | "forensic" | "motive";
-  isKeyEvidence: boolean;
+  location: string;
+  hazard: string;
+  survivorId: "maya" | "devon" | "hale";
+  survivorName: string;
+  survivorRole: string;
+  shortPitch: string;
+  stage1Context: string;
+  stage2Context: string;
+  stage3Context: string;
+  personaPrompt: string;
 }
 
-export interface SwitchboardLogEntry {
-  time: string;
-  fromRoom: string;
-  toRoom: string;
-  duration: string;
-  note: string;
-  revealsClueId?: string;
+export interface Stage1BreakerPuzzle {
+  voltage: "120V" | "240V" | "480V";
+  pattern: "SPARKING" | "PULSING" | "STEADY";
+  wiresPresent: WireColor[];
+  temptedWrongWire: WireColor;
+  correctWire: WireColor;
+  solved: boolean;
+  attempts: number;
+  bargeInSaved: boolean;
 }
 
-export interface CrimeSceneArea {
-  area: "teacup" | "safe" | "service_door" | "desk";
-  label: string;
-  finding: string;
-  clueId: string;
+export interface Stage2DoorPuzzle {
+  stampedDigits: string; // e.g. "472"
+  sector: CipherSector;
+  expectedCode: string; // 3-digit transformed answer, e.g. "583"
+  solved: boolean;
+  attempts: number;
 }
 
-export interface DiscoveredClue {
-  clueId: string;
-  discoveredAt: string;
-  discoveredVia: ExtensionId;
-  note: string;
+export interface Stage3AirlockPuzzle {
+  passphrase: string; // e.g. "OUVRIR"
+  phonetic: string; // e.g. "oo-VREER"
+  meaning: string; // e.g. "OPEN"
+  acceptedVariants: string[];
+  backupDtmf: string; // "*9#"
+  hijackJammed: boolean;
+  solved: boolean;
+  attempts: number;
 }
 
-export interface ExposedContradiction {
-  id: string;
-  suspectExtension: ExtensionId;
-  claim: string;
-  contradictingClueId: string;
-  exposedAt: string;
+export interface ActiveMission {
+  missionId: string;
+  seedCode: string;
+  scenarioId: ScenarioId;
+  stage: MissionStage;
+  activeSpeaker: SpeakerId;
+  activeLanguage: SupportedLanguageCode;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  timeBudgetSec: number;
+  penaltySec: number;
+  panic: number; // 0..100
+  mistakes: number;
+  bargeInSaves: number;
+  stage1: Stage1BreakerPuzzle;
+  stage2: Stage2DoorPuzzle;
+  stage3: Stage3AirlockPuzzle;
+  rank: "S" | "A" | "B" | "F" | null;
+  remainingSecAtEnd: number | null;
 }
 
 export interface ConversationTurn {
   role: "user" | "assistant";
   content: string;
-  extension: ExtensionId;
-  characterName: string;
+  speakerId: SpeakerId;
+  speakerName: string;
+  stage: MissionStage;
   timestamp: string;
   interrupted?: boolean;
   language?: string;
 }
 
-export interface CharacterMemory {
-  extension: ExtensionId;
-  callsCount: number;
-  nervousness: number; // 0..100
-  trust: number; // 0..100
-  interruptedCount: number;
-  lastSpokenAt: string | null;
+export interface CompletedMissionRecord {
+  missionId: string;
+  seedCode: string;
+  scenarioId: ScenarioId;
+  scenarioTitle: string;
+  survivorName: string;
+  escaped: boolean;
+  rank: "S" | "A" | "B" | "F";
+  remainingSec: number;
+  bargeInSaves: number;
+  mistakes: number;
+  completedAt: string;
 }
 
-export interface AccusationResult {
-  accusedExtension: ExtensionId;
-  solved: boolean;
-  score: number;
-  motiveSummary: string;
-  verdictNarrative: string;
-  submittedAt: string;
-}
-
-export interface CallerCaseState {
+export interface OperatorState {
   callerKey: string;
   displayLabel: string;
   callCount: number;
-  activeExtension: ExtensionId;
-  activeLanguage: SupportedLanguageCode;
-  clues: DiscoveredClue[];
-  contradictions: ExposedContradiction[];
-  characterMemory: Record<ExtensionId, CharacterMemory>;
+  rescuesCompleted: number;
+  currentStreak: number;
+  bestRemainingSec: number;
+  activeMission: ActiveMission;
   transcript: ConversationTurn[];
-  accusation: AccusationResult | null;
-  outboundCallbackScheduled: boolean;
+  history: CompletedMissionRecord[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LeaderboardEntry {
+  displayLabel: string;
+  scenarioId: ScenarioId;
+  scenarioTitle: string;
+  survivorName: string;
+  rank: "S" | "A" | "B";
+  remainingSec: number;
+  bargeInSaves: number;
+  completedAt: string;
 }
 
 export interface LiveTelemetryEvent {
@@ -123,18 +160,22 @@ export interface LiveTelemetryEvent {
     | "prompt"
     | "assistant_turn"
     | "interrupt"
+    | "barge_in_save"
     | "dtmf"
     | "voice_switch"
     | "language_switch"
+    | "sfx_play"
     | "tool_call"
-    | "clue_unlocked"
-    | "contradiction_exposed"
-    | "accusation"
+    | "stage_cleared"
+    | "hijack"
+    | "mission_escaped"
+    | "mission_failed"
     | "outbound_call"
     | "twilio_info"
     | "error";
-  extension?: ExtensionId;
-  characterName?: string;
+  speakerId?: SpeakerId;
+  speakerName?: string;
+  stage?: MissionStage;
   summary: string;
   latencyMs?: number;
   meta?: Record<string, unknown>;

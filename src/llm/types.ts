@@ -1,4 +1,4 @@
-import type { ExtensionId, SupportedLanguageCode } from "../types/game.js";
+import type { MissionStage, SpeakerId, SupportedLanguageCode } from "../types/game.js";
 
 export interface LlmMessage {
   role: "user" | "assistant";
@@ -26,15 +26,14 @@ export interface ToolExecutionResult {
   ok: boolean;
   data: Record<string, unknown>;
   /**
-   * When true (for example right after patching to a new hotel extension),
-   * the session handles speaking the transition/new character greeting directly
-   * so the previous character should not speak a redundant follow-up turn.
+   * When true (for example right after an SFX + live voice swap transition),
+   * the session speaks the scripted/actor handoff directly so the previous
+   * speaker does not emit a redundant follow-up turn.
    */
   stopTurnAfterTool?: boolean;
   /**
-   * When true (for pure state-recording tools like record_clue or
-   * record_contradiction), if the model already streamed spoken text in the same
-   * round, skip the follow-up LLM round-trip to cut latency and avoid double-speaking.
+   * When true, if the model already streamed spoken text alongside this tool,
+   * finish the turn immediately without an extra LLM round-trip.
    */
   sideEffectOnly?: boolean;
 }
@@ -48,7 +47,8 @@ export interface StreamReplyRequest {
   systemPrompt: string;
   messages: LlmMessage[];
   tools: ToolDefinition[];
-  extension: ExtensionId;
+  speakerId: SpeakerId;
+  stage: MissionStage;
   activeLanguage: SupportedLanguageCode;
   wasJustInterrupted?: boolean;
   interruptedUtterance?: string;

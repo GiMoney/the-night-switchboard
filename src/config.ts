@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 import path from "node:path";
-import type { ExtensionId, TtsProviderName } from "./types/game.js";
+import type { SpeakerId, TtsProviderName } from "./types/game.js";
 
 dotenv.config();
 
@@ -8,8 +8,7 @@ export type LlmProviderMode = "auto" | "anthropic" | "openai" | "groq" | "gemini
 
 export interface VoiceConfigMap {
   provider: TtsProviderName;
-  byExtension: Record<ExtensionId, string>;
-  claraFrench: string;
+  bySpeaker: Record<SpeakerId, string>;
 }
 
 export interface AppConfig {
@@ -39,78 +38,33 @@ export interface AppConfig {
   maxOutboundPerNumberPerDay: number;
   outboundAllowedPrefixes: string[];
   maxCallDurationSeconds: number;
-  enableSmsDossier: boolean;
-}
-
-export interface VoiceCastMetadata {
-  voiceLabel: string;
-  vibe: string;
-  previewUrl: string;
+  enableSmsDebrief: boolean;
 }
 
 /**
- * Curated AAA video-game character voices from Twilio's official Conversation Relay
- * ElevenLabs Voice Library (all `isHighQuality: true`, verified in Twilio's `elevenlabs`
- * catalog with studio preview MP3s).
+ * Curated AAA video-game voices from Twilio's official Conversation Relay
+ * ElevenLabs Voice Library (all `isHighQuality: true`).
  *
- * ElevenLabs v4 format: `VOICE_ID-v4-STABILITY_SIMILARITY`
- * Stability 0.45–0.52 + Similarity 0.85 keeps vocal delivery rich, human, and emotionally
- * responsive to inline audio tags ([whispering], [sighs], [chuckles], [gasp], [clears throat])
- * without the pitch instability seen below 0.40.
+ * Stability 0.42–0.52 + Similarity 0.85 lets ElevenLabs v4 express inline cues
+ * ([panting], [whispering], [gasp], [laughs], [slow, low voice]) naturally
+ * without pitch drift.
  */
-const DEFAULT_ELEVENLABS_VOICES: Record<ExtensionId, string> = {
-  "0": "dmWfLQZJq7wNPv9WmtiM-v4-0.5_0.85", // Emma — Wry, Gritty Hero (1947 sharp-tongued warm operator)
-  "204": "vBKc2FfBKJfcZNyEt1n6-v4-0.45_0.85", // Finn — Lively, natural young American male (indebted nephew)
-  "312": "O31r762Gb3WFygrEOGh0-v4-0.48_0.85", // Victoire — Young, captivating Parisian female (en-US + fr-FR)
-  "409": "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", // Edward — Deep, dark, seductive British villain (Dr. Croft)
-  "501": "HIGUfNOdjuWQwwapnTRW-v4-0.52_0.85", // Chuck Miller — Deep, raspy, weathered American gravel (Sgt. Hale)
+const DEFAULT_ELEVENLABS_VOICES: Record<SpeakerId, string> = {
+  maya: "dmWfLQZJq7wNPv9WmtiM-v4-0.42_0.85", // Emma — Wry, gritty, warm young US hero
+  devon: "vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85", // Finn — Young, fast-talking natural US male
+  hale: "HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85", // Chuck Miller — Deep, raspy weathered gravel
+  vance: "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", // Edward — Dark, velvety British villain (en-GB)
+  colette: "O31r762Gb3WFygrEOGh0-v4-0.48_0.85", // Victoire — Captivating Parisian female (fr-FR)
 };
 
-const DEFAULT_ELEVENLABS_CLARA_FR = "O31r762Gb3WFygrEOGh0-v4-0.48_0.85";
-
-export const VOICE_CAST_METADATA: Record<ExtensionId, VoiceCastMetadata> = {
-  "0": {
-    voiceLabel: "Emma · Wry & Warm (US)",
-    vibe: "Dry humor, grounded warmth, quick 1940s switchboard cadence",
-    previewUrl:
-      "https://storage.googleapis.com/eleven-public-prod/database/workspace/f97cd766753c4b298a5d1e90b97f31ce/voices/dmWfLQZJq7wNPv9WmtiM/P7mHhOpkUDHNgzd8RgzE.mp3",
-  },
-  "204": {
-    voiceLabel: "Finn · Young & Natural (US)",
-    vibe: "Fast-talking, edgy young American guy under pressure",
-    previewUrl:
-      "https://storage.googleapis.com/eleven-public-prod/database/workspace/1da06ea679a54975ad96a2221fe6530d/voices/vBKc2FfBKJfcZNyEt1n6/o4o4mqfdaIsxzmOipiS9.mp3",
-  },
-  "312": {
-    voiceLabel: "Victoire · Parisian Female (EN/FR)",
-    vibe: "Velvety, captivating young Parisian singer — native French & English",
-    previewUrl:
-      "https://storage.googleapis.com/eleven-public-prod/database/user/UMAtc72ZCsR2xF9pysvKgXPfjYE3/voices/O31r762Gb3WFygrEOGh0/x79aDNW4Q3qgJKq1svTL.mp3",
-  },
-  "409": {
-    voiceLabel: "Edward · Dark British Villain (UK)",
-    vibe: "Deep, velvety, aristocratic British composure with sinister edge",
-    previewUrl:
-      "https://storage.googleapis.com/eleven-public-prod/database/user/5pJrHdqy3wdQOM1KGVsiuf2OJQ12/voices/goT3UYdM9bhm0n2lmKQx/8e1e53b7-9320-4bab-acf2-86d7e77d1b8b.mp3",
-  },
-  "501": {
-    voiceLabel: "Chuck · Gravelly Noir Detective (US)",
-    vibe: "Deep, raspy, weathered American grit — classic homicide sergeant",
-    previewUrl:
-      "https://storage.googleapis.com/eleven-public-prod/database/user/QLeoIFNQuWZCsHPkmGfqE1ZH3NA2/voices/HIGUfNOdjuWQwwapnTRW/KmCIshV3FvIyhIDQPsUp.mp3",
-  },
+/** Verified Google Chirp3-HD fallback preset if TTS_PROVIDER=Google. */
+const DEFAULT_GOOGLE_VOICES: Record<SpeakerId, string> = {
+  maya: "en-US-Chirp3-HD-Aoede",
+  devon: "en-US-Journey-D",
+  hale: "en-US-Chirp3-HD-Fenrir",
+  vance: "en-GB-Chirp3-HD-Charon",
+  colette: "fr-FR-Chirp3-HD-Aoede",
 };
-
-/** Verified Google TTS voice fallback preset if TTS_PROVIDER=Google. */
-const DEFAULT_GOOGLE_VOICES: Record<ExtensionId, string> = {
-  "0": "en-US-Chirp3-HD-Aoede",
-  "204": "en-US-Journey-D",
-  "312": "fr-FR-Chirp3-HD-Aoede",
-  "409": "en-GB-Chirp3-HD-Charon",
-  "501": "en-US-Chirp3-HD-Fenrir",
-};
-
-const DEFAULT_GOOGLE_CLARA_FR = "fr-FR-Chirp3-HD-Aoede";
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined || value.trim() === "") return fallback;
@@ -139,8 +93,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const defaults =
     ttsProvider === "Google" ? DEFAULT_GOOGLE_VOICES : DEFAULT_ELEVENLABS_VOICES;
-  const defaultClaraFr =
-    ttsProvider === "Google" ? DEFAULT_GOOGLE_CLARA_FR : DEFAULT_ELEVENLABS_CLARA_FR;
 
   const llmRaw = (env.LLM_PROVIDER?.trim().toLowerCase() || "auto") as LlmProviderMode;
   const llmProvider: LlmProviderMode = [
@@ -159,16 +111,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const isLocalBaseUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(
+    publicBaseUrl,
+  );
+  const defaultValidateSignature = !isLocalBaseUrl && Boolean(env.TWILIO_AUTH_TOKEN);
+
   return {
     port,
     publicBaseUrl,
-    databasePath: path.resolve(env.DATABASE_PATH?.trim() || "./data/switchboard.db"),
+    databasePath: env.DATABASE_PATH?.trim() || path.resolve("data", "dead-signal.db"),
     llmProvider,
     anthropicApiKey: env.ANTHROPIC_API_KEY?.trim() || "",
-    anthropicModel: env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-20250514",
+    anthropicModel: env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5",
     openaiApiKey: env.OPENAI_API_KEY?.trim() || "",
     openaiBaseUrl: env.OPENAI_BASE_URL?.trim() || "",
-    openaiModel: env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+    openaiModel: env.OPENAI_MODEL?.trim() || "gpt-4.1-mini",
     groqApiKey: env.GROQ_API_KEY?.trim() || "",
     groqModel: env.GROQ_MODEL?.trim() || "qwen/qwen3.8-27b",
     geminiApiKey: env.GEMINI_API_KEY?.trim() || "",
@@ -181,22 +138,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     twilioTwimlAppSid: env.TWILIO_TWIML_APP_SID?.trim() || "",
     voices: {
       provider: ttsProvider,
-      byExtension: {
-        "0": env.VOICE_OPERATOR?.trim() || defaults["0"],
-        "204": env.VOICE_EDDIE?.trim() || defaults["204"],
-        "312": env.VOICE_CLARA_EN?.trim() || defaults["312"],
-        "409": env.VOICE_CROFT?.trim() || defaults["409"],
-        "501": env.VOICE_HALE?.trim() || defaults["501"],
+      bySpeaker: {
+        maya: env.VOICE_MAYA?.trim() || defaults.maya,
+        devon: env.VOICE_DEVON?.trim() || defaults.devon,
+        hale: env.VOICE_HALE?.trim() || defaults.hale,
+        vance: env.VOICE_VANCE?.trim() || defaults.vance,
+        colette: env.VOICE_COLETTE?.trim() || defaults.colette,
       },
-      claraFrench: env.VOICE_CLARA_FR?.trim() || defaultClaraFr,
     },
-    validateTwilioSignature: parseBool(env.TWILIO_VALIDATE_SIGNATURE, false),
+    validateTwilioSignature: parseBool(
+      env.VALIDATE_TWILIO_SIGNATURE,
+      defaultValidateSignature,
+    ),
     allowLocalSimulator: parseBool(env.ALLOW_LOCAL_SIMULATOR, true),
     outboundDemoPin: env.OUTBOUND_DEMO_PIN?.trim() || "",
     maxOutboundPerNumberPerDay: parseIntOr(env.MAX_OUTBOUND_PER_NUMBER_PER_DAY, 3),
     outboundAllowedPrefixes: allowedPrefixes.length > 0 ? allowedPrefixes : ["+1"],
-    maxCallDurationSeconds: parseIntOr(env.MAX_CALL_DURATION_SECONDS, 900),
-    enableSmsDossier: parseBool(env.ENABLE_SMS_DOSSIER, false),
+    maxCallDurationSeconds: parseIntOr(env.MAX_CALL_DURATION_SECONDS, 600),
+    enableSmsDebrief: parseBool(env.ENABLE_SMS_DEBRIEF ?? env.ENABLE_SMS_DOSSIER, false),
   };
 }
 
@@ -204,15 +163,15 @@ export function resolveEffectiveLlmProvider(
   config: AppConfig,
 ): Exclude<LlmProviderMode, "auto"> {
   if (config.llmProvider !== "auto") return config.llmProvider;
-  if (config.anthropicApiKey) return "anthropic";
   if (config.groqApiKey) return "groq";
-  if (config.geminiApiKey) return "gemini";
+  if (config.anthropicApiKey) return "anthropic";
   if (config.openaiApiKey) return "openai";
+  if (config.geminiApiKey) return "gemini";
   return "mock";
 }
 
-export function toWebSocketUrl(baseUrl: string, pathname: string): string {
-  const url = new URL(pathname, baseUrl);
+export function toWebSocketUrl(publicBaseUrl: string, pathname: string): string {
+  const url = new URL(pathname, `${publicBaseUrl}/`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();
 }

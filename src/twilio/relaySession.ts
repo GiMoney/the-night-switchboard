@@ -1,24 +1,30 @@
 import type { WebSocket } from "ws";
+import type { SfxName } from "../audio/synthWav.js";
 import type { AppConfig } from "../config.js";
-import type { SwitchboardEventBus } from "../events/eventBus.js";
-import { getToolsForExtension } from "../llm/tools.js";
-import { sanitizeSpokenText, StreamingTokenSanitizer } from "../llm/tokenSanitizer.js";
-import type { LlmAdapter, LlmMessage, ToolExecutionResult } from "../llm/types.js";
-import type { SwitchboardStore } from "../storage/store.js";
+import type { DeadSignalEventBus } from "../events/eventBus.js";
 import {
-  buildCharacterSystemPrompt,
-  CHARACTERS,
-  CLUES,
-  CRIME_SCENE_AREAS,
-  evaluateAccusation,
-  isValidExtension,
-  SWITCHBOARD_LOG,
-} from "../story/caseData.js";
+  computeEscapeRank,
+  extractSpokenThreeDigitCode,
+  getRemainingSeconds,
+  matchesFrenchPassphrase,
+  MISTAKE_PENALTY_SEC,
+  normalizeWireColor,
+  spellDigitsNaturally,
+} from "../game/missionEngine.js";
+import { buildActiveSystemPrompt, buildOpeningGreeting } from "../game/prompts.js";
+import { isValidScenario, SCENARIOS, VOICE_CAST } from "../game/scenarios.js";
+import { sanitizeSpokenText, StreamingTokenSanitizer } from "../llm/tokenSanitizer.js";
+import { getToolsForStage } from "../llm/tools.js";
+import type { LlmAdapter, LlmMessage, ToolExecutionResult } from "../llm/types.js";
+import type { DeadSignalStore } from "../storage/store.js";
 import type {
-  CallerCaseState,
+  ActiveMission,
   EntryMode,
-  ExtensionId,
+  OperatorState,
+  ScenarioId,
+  SpeakerId,
   SupportedLanguageCode,
+  WireColor,
 } from "../types/game.js";
 import type {
   ConfigMessage,
@@ -30,30 +36,27 @@ import type {
   PromptMessage,
   SetupMessage,
 } from "../types/twilio.js";
-import { sendCaseDossierSms, triggerOutboundInformantCall } from "./client.js";
-import { validateOutboundDestination } from "./security.js";
-import { buildWelcomeGreeting } from "./twiml.js";
+import { sendRescueDebriefSms } from "./client.js";
 
 export interface RelaySessionDeps {
   ws: WebSocket;
   config: AppConfig;
-  store: SwitchboardStore;
+  store: DeadSignalStore;
   llm: LlmAdapter;
-  eventBus: SwitchboardEventBus;
+  eventBus: DeadSignalEventBus;
   isSimulator: boolean;
-  /** Override silence timer in ms (primarily for fast automated tests). */
   silenceTimeoutMs?: number;
 }
 
 const DTMF_FLUSH_MS = 1600;
-const DEFAULT_SILENCE_TIMEOUT_MS = 25_000;
+const DEFAULT_SILENCE_TIMEOUT_MS = 24_000;
 
 export class ConversationRelaySession {
   private readonly ws: WebSocket;
   private readonly config: AppConfig;
-  private readonly store: SwitchboardStore;
+  private readonly store: DeadSignalStore;
   private readonly llm: LlmAdapter;
-  private readonly eventBus: SwitchboardEventBus;
+  private readonly eventBus: DeadSignalEventBus;
   private readonly isSimulator: boolean;
   private readonly silenceTimeoutMs: number;
 
@@ -62,15 +65,17 @@ export class ConversationRelaySession {
   private callerKey = "";
   private callerPhoneE164: string | null = null;
   private entryMode: EntryMode = "inbound";
-  private activeExtension: ExtensionId = "0";
-  private activeLanguage: SupportedLanguageCode = "en-US";
+  private scenarioId: ScenarioId = "meridian";
 
   private activeAbortController: AbortController | null = null;
   private activeTurnSeq = 0;
   private inFlightAssistantText = "";
   private inFlightCommitted = false;
 
-  private pendingInterruptContext: { utteranceUntilInterrupt: string } | null = null;
+  private pendingInterruptContext: {
+    utteranceUntilInterrupt: string;
+    bargeInSavedJustNow: boolean;
+  } | null = null;
   private lastPromptText = "";
   private lastPromptAt = 0;
 
@@ -83,7 +88,6 @@ export class ConversationRelaySession {
   private clientSpeaking = false;
   private mediaPlaying = false;
   private maxDurationTimer: NodeJS.Timeout | null = null;
-  private scheduledCallbacks: NodeJS.Timeout[] = [];
   private closed = false;
 
   constructor(deps: RelaySessionDeps) {
@@ -159,6 +163,12 @@ export class ConversationRelaySession {
     }
   }
 
+  private getState(): OperatorState {
+    return this.store.getOrCreateOperator(this.callerKey, {
+      scenarioId: this.scenarioId,
+    });
+  }
+
   private handleSetup(msg: SetupMessage): void {
     this.sessionId = msg.sessionId || `sim_${Date.now()}`;
     this.callSid = msg.callSid || `CA_SIM_${Date.now()}`;
@@ -170,20 +180,18 @@ export class ConversationRelaySession {
       const snapshot = this.store.getSessionSnapshot(this.sessionId);
       if (snapshot) {
         this.callerKey = snapshot.callerKey;
-        this.activeExtension = snapshot.activeExtension;
-        this.activeLanguage = snapshot.activeLanguage;
-        const caseState = this.store.getOrCreateCase(this.callerKey, false);
-
-        // Re-apply the active character's voice/language config immediately after reconnect.
-        this.sendVoiceConfig(this.activeExtension, this.activeLanguage);
-        this.eventBus.emitCaseState(caseState);
+        this.scenarioId = snapshot.scenarioId;
+        const state = this.getState();
+        this.sendVoiceConfig(snapshot.activeSpeaker, snapshot.activeLanguage);
+        this.eventBus.emitOperatorState(state);
         this.eventBus.emitTelemetry({
           callerKey: this.callerKey,
           sessionId: this.sessionId,
           kind: "call_reconnect",
-          extension: this.activeExtension,
-          characterName: CHARACTERS[this.activeExtension].name,
-          summary: `Reconnected WebSocket (attempt #${msg.reconnectAttempt ?? 1}) and restored ${CHARACTERS[this.activeExtension].name} on Ext ${this.activeExtension}.`,
+          speakerId: snapshot.activeSpeaker,
+          speakerName: VOICE_CAST[snapshot.activeSpeaker].name,
+          stage: state.activeMission.stage,
+          summary: `Reconnected WebSocket (attempt #${msg.reconnectAttempt ?? 1}) and restored ${VOICE_CAST[snapshot.activeSpeaker].name}.`,
           meta: { reconnectAttempt: msg.reconnectAttempt ?? 1 },
         });
         this.armMaxDurationGuard();
@@ -194,7 +202,7 @@ export class ConversationRelaySession {
     this.callerKey =
       custom.callerKey?.trim() ||
       (msg.from && msg.from.trim()) ||
-      `session_${this.sessionId.slice(-8)}`;
+      `operator_${this.sessionId.slice(-8)}`;
     this.callerPhoneE164 = /^\+\d{10,15}$/.test(msg.from || "")
       ? msg.from
       : /^\+\d{10,15}$/.test(this.callerKey)
@@ -203,299 +211,322 @@ export class ConversationRelaySession {
 
     const rawMode = custom.entryMode;
     this.entryMode =
-      rawMode === "webrtc" || rawMode === "outbound-tip" || rawMode === "simulator"
+      rawMode === "webrtc" || rawMode === "outbound-callback" || rawMode === "simulator"
         ? rawMode
         : this.isSimulator
           ? "simulator"
           : "inbound";
 
-    const requestedStart = custom.startingExtension;
-    this.activeExtension =
-      requestedStart && isValidExtension(requestedStart) ? requestedStart : "0";
-    this.activeLanguage = CHARACTERS[this.activeExtension].ttsLanguage;
+    const reqScenario = custom.scenarioId?.trim().toLowerCase() ?? "";
+    this.scenarioId = isValidScenario(reqScenario) ? reqScenario : "meridian";
 
-    const priorStateSnapshot = this.store.getOrCreateCase(this.callerKey, false);
-    const caseState = this.store.getOrCreateCase(this.callerKey, true);
-    void caseState;
-    this.store.setExtensionAndLanguage(
-      this.callerKey,
-      this.activeExtension,
-      this.activeLanguage,
+    // Look up operator: if TwiML already generated a fresh missionId matching activeMission,
+    // reuse it so the greeting spoken by Twilio matches the exact puzzle on screen!
+    let state = this.store.getOperator(this.callerKey);
+    const requestedMissionId = custom.missionId?.trim();
+    if (
+      state &&
+      requestedMissionId &&
+      state.activeMission.missionId === requestedMissionId
+    ) {
+      state.callCount += 1;
+      state.activeMission.startedAtMs = Date.now();
+      this.store.saveOperator(state);
+    } else if (
+      this.isSimulator &&
+      state &&
+      state.activeMission.scenarioId === this.scenarioId &&
+      state.activeMission.stage === "stage1_breaker" &&
+      state.transcript.length === 0
+    ) {
+      state.callCount += 1;
+      state.activeMission.startedAtMs = Date.now();
+      this.store.saveOperator(state);
+    } else {
+      state = this.store.startFreshMission(this.callerKey, this.scenarioId, {
+        incrementCallCount: true,
+      });
+    }
+
+    const mission = state.activeMission;
+    const openingGreeting = buildOpeningGreeting(
+      state,
+      mission,
+      this.entryMode === "outbound-callback",
     );
-    this.persistSessionSnapshot();
 
-    const updatedState = this.store.getOrCreateCase(this.callerKey, false);
-    const opening = buildWelcomeGreeting({
-      config: this.config,
-      callerKey: this.callerKey,
-      caseState: priorStateSnapshot,
-      entryMode: this.entryMode,
-      startingExtension: this.activeExtension,
-      clueHint: custom.clueHint,
-    });
+    // Record the opening line so the live radio log & LLM conversation history stay in sync.
+    if (state.transcript.length === 0) {
+      state = this.store.appendTurn(this.callerKey, {
+        role: "assistant",
+        content: sanitizeSpokenText(openingGreeting),
+        speakerId: mission.activeSpeaker,
+        speakerName: VOICE_CAST[mission.activeSpeaker].name,
+        stage: mission.stage,
+        timestamp: new Date().toISOString(),
+        language: mission.activeLanguage,
+      });
+    }
 
-    // Record the opening greeting in the live Case Board transcript for both
-    // real Twilio calls (where TwiML speaks welcomeGreeting) and the simulator.
-    const stateWithOpening = this.store.appendTurn(this.callerKey, {
-      role: "assistant",
-      content: opening,
-      extension: this.activeExtension,
-      characterName: CHARACTERS[this.activeExtension].name,
-      timestamp: new Date().toISOString(),
-      language: this.activeLanguage,
-    });
-
-    this.eventBus.emitCaseState(stateWithOpening);
+    this.persistSessionSnapshot(state.activeMission);
+    this.eventBus.emitOperatorState(state);
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
       kind: "call_start",
-      extension: this.activeExtension,
-      characterName: CHARACTERS[this.activeExtension].name,
-      summary: `${this.entryMode.toUpperCase()} call connected (${updatedState.displayLabel}, visit #${updatedState.callCount}) on Ext ${this.activeExtension} (${CHARACTERS[this.activeExtension].name}).`,
+      speakerId: mission.activeSpeaker,
+      speakerName: VOICE_CAST[mission.activeSpeaker].name,
+      stage: mission.stage,
+      summary: `Emergency signal connected (${this.entryMode}) — ${SCENARIOS[mission.scenarioId].title} [Seed ${mission.seedCode}]`,
       meta: {
-        callSid: this.callSid,
         entryMode: this.entryMode,
-        callCount: updatedState.callCount,
-        llmProvider: this.llm.providerName,
+        scenarioId: mission.scenarioId,
+        seedCode: mission.seedCode,
+        voiceId: this.config.voices.bySpeaker[mission.activeSpeaker],
       },
     });
 
-    // In local simulator mode (no TwiML welcomeGreeting played by Twilio), send the opening text frame.
+    // In Simulator mode there is no TwiML welcomeGreeting, so send the opening line over WS.
     if (this.isSimulator) {
-      this.send({ type: "text", token: opening, last: true });
+      this.send({ type: "text", token: openingGreeting, last: true });
     }
 
     this.armMaxDurationGuard();
+    this.resetSilenceTimer();
   }
 
   private async handlePrompt(msg: PromptMessage): Promise<void> {
-    if (!this.callerKey) {
-      this.callerKey = `anon_${Date.now()}`;
-    }
-
-    // Ignore partial/interim speech chunks while waiting for end-of-turn (`last !== false`).
-    if (msg.last === false) {
-      return;
-    }
-
-    const spoken = (msg.voicePrompt || "").trim();
+    if (msg.last === false) return;
+    const spoken = (msg.voicePrompt ?? "").trim();
     if (!spoken) return;
 
-    // Drop trailing 1-word STT echo fragments (e.g. "So who do you think did it"
-    // immediately followed <900ms later by "it") so they don't abort the real turn.
-    const nowMs = Date.now();
-    const spokenNorm = spoken.toLowerCase().replace(/[^a-z0-9\s']/g, "").trim();
-    const prevWords = this.lastPromptText
-      .toLowerCase()
-      .replace(/[^a-z0-9\s']/g, "")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
+    const now = Date.now();
+    const wordCount = spoken.split(/\s+/).filter(Boolean).length;
     if (
-      nowMs - this.lastPromptAt < 900 &&
-      spokenNorm.length > 0 &&
-      !spokenNorm.includes(" ") &&
-      prevWords.length > 1 &&
-      prevWords[prevWords.length - 1] === spokenNorm
+      now - this.lastPromptAt < 1200 &&
+      wordCount <= 2 &&
+      this.lastPromptText.toLowerCase().includes(spoken.toLowerCase())
     ) {
       return;
     }
     this.lastPromptText = spoken;
-    this.lastPromptAt = nowMs;
+    this.lastPromptAt = now;
 
     this.clearSilenceTimer();
     this.silenceNudgedThisTurn = false;
-    this.clearDtmfBuffer();
+    this.cancelInFlightGeneration();
 
-    // Cancel any previous turn that hasn't finished streaming.
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
+    let state = this.getState();
+    let mission = state.activeMission;
+
+    // Check timer expiration first.
+    if (this.checkAndHandleTimeout(state)) {
+      return;
     }
 
+    const activeSpeaker = mission.activeSpeaker;
+    const activeLang = mission.activeLanguage;
+
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "prompt",
+      speakerId: activeSpeaker,
+      speakerName: VOICE_CAST[activeSpeaker].name,
+      stage: mission.stage,
+      summary: `Operator: "${spoken}"`,
+      meta: { lang: msg.lang ?? activeLang },
+    });
+
+    state = this.store.appendTurn(this.callerKey, {
+      role: "user",
+      content: spoken,
+      speakerId: activeSpeaker,
+      speakerName: VOICE_CAST[activeSpeaker].name,
+      stage: mission.stage,
+      timestamp: new Date().toISOString(),
+      language: msg.lang ?? activeLang,
+    });
+    this.eventBus.emitOperatorState(state);
+
+    // --- Fast deterministic Stage 3 French passphrase check (accent-forgiving!) ---
+    if (mission.stage === "stage3_airlock") {
+      if (matchesFrenchPassphrase(spoken, mission.stage3)) {
+        await this.completeStage3Escape("voice_phrase", spoken);
+        return;
+      }
+    }
+
+    // --- Fast deterministic Stage 2.5 vocal jam/reroute check ---
+    if (
+      mission.stage === "stage2_hijack" &&
+      /\b(jam|reroute|override|switch back|cut him off|disconnect vance|star)\b/i.test(
+        spoken,
+      )
+    ) {
+      await this.triggerHijackJam("voice_command");
+      return;
+    }
+
+    // --- Fast deterministic Stage 1 unambiguous wire cut check (zero hesitation!) ---
+    if (mission.stage === "stage1_breaker") {
+      const unambiguousColor = this.detectUnambiguousWireCommand(spoken);
+      if (unambiguousColor) {
+        const res = await this.executeCutConduit(unambiguousColor);
+        if (res.stopTurnAfterTool) {
+          return;
+        }
+      }
+    }
+
+    // --- Fast deterministic Stage 2 spoken 3-digit code check ---
+    if (mission.stage === "stage2_door") {
+      const spokenCode = extractSpokenThreeDigitCode(spoken);
+      if (spokenCode && spokenCode !== mission.stage2.stampedDigits) {
+        const res = await this.executeDoorCodeAttempt(spokenCode, "voice");
+        if (res.stopTurnAfterTool) {
+          return;
+        }
+      }
+    }
+
+    // Otherwise run the live streaming LLM with stage-scoped tools.
+    state = this.getState();
+    mission = state.activeMission;
+    await this.streamLlmReply(state, mission);
+  }
+
+  /**
+   * Detects clear wire-cut commands while safely ignoring negative warnings like
+   * "don't cut red!" or "not red, wait!" so barge-in stops never trigger the wrong wire!
+   */
+  private detectUnambiguousWireCommand(spoken: string): WireColor | null {
+    const lower = spoken.toLowerCase();
+    // Ignore if negated near a color or if multiple colors are mentioned ("don't cut red, cut cobalt" -> let LLM or explicit positive parse handle it!)
+    const colorMatches = [
+      ...(lower.match(/\b(cobalt|blue)\b/g) ? (["cobalt"] as WireColor[]) : []),
+      ...(lower.match(/\b(amber|yellow|orange|gold)\b/g) ? (["amber"] as WireColor[]) : []),
+      ...(lower.match(/\b(red|crimson)\b/g) ? (["red"] as WireColor[]) : []),
+    ];
+
+    if (colorMatches.length === 1) {
+      const color = colorMatches[0];
+      // Make sure there's no negation warning ("don't", "not", "stop", "never", "no") before a single color
+      if (/\b(don't|dont|do not|never|not|stop|wait|no)\b/.test(lower)) {
+        return null;
+      }
+      if (
+        /\b(cut|snip|pull|yank|grab|do|try|go|choose|pick|it's|its)\b/.test(lower) ||
+        lower.split(/\s+/).length <= 3
+      ) {
+        return color;
+      }
+    }
+
+    // Handle classic barge-in correction: "don't cut red, cut cobalt!"
+    const positiveAfter = lower.match(
+      /\b(?:cut|snip|pull|grab|do|try|take|use)\s+(?:the\s+)?(cobalt|blue|amber|yellow|orange|red)\b/g,
+    );
+    if (positiveAfter && positiveAfter.length > 0) {
+      const lastAction = positiveAfter[positiveAfter.length - 1];
+      const idx = lower.lastIndexOf(lastAction);
+      const preceding = lower.slice(Math.max(0, idx - 12), idx);
+      if (!/\b(don't|dont|not|never)\s*$/.test(preceding)) {
+        return normalizeWireColor(lastAction);
+      }
+    }
+
+    return null;
+  }
+
+  private async streamLlmReply(
+    state: OperatorState,
+    mission: ActiveMission,
+  ): Promise<void> {
     const turnSeq = ++this.activeTurnSeq;
     const abortController = new AbortController();
     this.activeAbortController = abortController;
     this.inFlightAssistantText = "";
     this.inFlightCommitted = false;
 
-    const currentChar = CHARACTERS[this.activeExtension];
-    const nowIso = new Date().toISOString();
-
-    const stateAfterUser = this.store.appendTurn(this.callerKey, {
-      role: "user",
-      content: spoken,
-      extension: this.activeExtension,
-      characterName: currentChar.name,
-      timestamp: nowIso,
-      language: msg.lang || this.activeLanguage,
-    });
-    this.eventBus.emitCaseState(stateAfterUser);
-
-    this.eventBus.emitTelemetry({
-      callerKey: this.callerKey,
-      sessionId: this.sessionId,
-      kind: "prompt",
-      extension: this.activeExtension,
-      characterName: currentChar.name,
-      summary: spoken,
-      meta: { lang: msg.lang || this.activeLanguage },
-    });
-
-    // Automatic Deepgram `transcriptionLanguage="multi"` detection:
-    // if caller speaks French to Clara (312), automatically switch her TTS to fr-FR!
-    if (
-      this.activeExtension === "312" &&
-      msg.lang?.toLowerCase().startsWith("fr") &&
-      this.activeLanguage !== "fr-FR"
-    ) {
-      this.switchActiveLanguage("fr-FR", "Deepgram auto-detected French caller speech.");
-    }
-
-    const caseState = this.store.getOrCreateCase(this.callerKey, false);
     const interruptCtx = this.pendingInterruptContext;
     this.pendingInterruptContext = null;
 
-    const systemPrompt = buildCharacterSystemPrompt(
-      currentChar,
-      caseState,
-      this.config.voices.provider,
-      {
-        wasJustInterrupted: Boolean(interruptCtx),
-        interruptedUtterance: interruptCtx?.utteranceUntilInterrupt,
-        entryMode: this.entryMode,
-      },
-    );
+    const systemPrompt = buildActiveSystemPrompt(state, mission, {
+      wasJustInterrupted: Boolean(interruptCtx),
+      interruptedUtterance: interruptCtx?.utteranceUntilInterrupt,
+      bargeInSavedJustNow: Boolean(interruptCtx?.bargeInSavedJustNow),
+    });
 
-    // Scope chat history to the active extension so models never echo cross-room
-    // prefixes and prompt token usage stays compact (cross-room clues & lies are
-    // already summarized in the system prompt).
-    const recentMessages: LlmMessage[] = caseState.transcript
-      .filter((t) => t.extension === this.activeExtension)
-      .slice(-8)
-      .map((t) => ({
-        role: t.role,
-        content: t.content,
-      }));
-
-    let sentAnyToken = false;
+    const historyMessages = this.buildHistoryMessages(state, mission);
+    const tools = getToolsForStage(mission.stage);
     const sanitizer = new StreamingTokenSanitizer();
-    const turnStart = Date.now();
-
-    const emitSanitizedChunk = (rawChunk: string, finalFlush = false): void => {
-      const clean = finalFlush ? sanitizer.flush() : sanitizer.push(rawChunk);
-      if (!clean) return;
-      // Avoid sending pure whitespace before any real words have started.
-      if (!sentAnyToken && !clean.trim()) return;
-      sentAnyToken = true;
-      this.inFlightAssistantText += clean;
-      this.send({
-        type: "text",
-        token: clean,
-        last: false,
-        interruptible: true,
-      });
-    };
+    const speakerId = mission.activeSpeaker;
+    const speakerName = VOICE_CAST[speakerId].name;
 
     try {
       const result = await this.llm.streamReply({
         systemPrompt,
-        messages: recentMessages,
-        tools: getToolsForExtension(this.activeExtension, this.activeLanguage),
-        extension: this.activeExtension,
-        activeLanguage: this.activeLanguage,
+        messages: historyMessages,
+        tools,
+        speakerId,
+        stage: mission.stage,
+        activeLanguage: mission.activeLanguage,
         wasJustInterrupted: Boolean(interruptCtx),
         interruptedUtterance: interruptCtx?.utteranceUntilInterrupt,
         signal: abortController.signal,
-        onToken: (token) => {
+        onToken: (rawToken) => {
           if (abortController.signal.aborted || turnSeq !== this.activeTurnSeq) return;
-          emitSanitizedChunk(token, false);
+          const clean = sanitizer.push(rawToken);
+          if (!clean) return;
+          this.inFlightAssistantText += clean;
+          this.send({ type: "text", token: clean, last: false });
         },
-        executeTool: async (toolName, args) => {
-          if (toolName === "patch_extension") {
-            emitSanitizedChunk("", true);
-            if (sentAnyToken) {
-              // Finalize the outgoing speaker's transition sentence before switching voices.
-              this.send({ type: "text", token: "", last: true });
-              sentAnyToken = false;
-            }
-            // Commit outgoing character's spoken transition line BEFORE the new character's greeting
-            // so the Case Board transcript always preserves chronological speaking order.
-            const transitionText = this.inFlightAssistantText.trim();
-            if (!this.inFlightCommitted && transitionText) {
-              this.inFlightCommitted = true;
-              this.store.appendTurn(this.callerKey, {
-                role: "assistant",
-                content: transitionText,
-                extension: currentChar.extension,
-                characterName: currentChar.name,
-                timestamp: new Date().toISOString(),
-                language: this.activeLanguage,
-              });
-            }
-          }
-          return this.executeTool(toolName, args);
-        },
+        executeTool: (name, args) => this.executeTool(name, args),
       });
 
       if (turnSeq !== this.activeTurnSeq) return;
 
-      if (!result.aborted) {
-        emitSanitizedChunk("", true);
+      const tail = sanitizer.flush();
+      if (tail && !result.aborted && !result.stoppedByTool) {
+        this.inFlightAssistantText += tail;
+        this.send({ type: "text", token: tail, last: false });
       }
 
-      const cleanFullText =
-        this.inFlightAssistantText.trim() || sanitizeSpokenText(result.fullText);
+      if (result.aborted) return;
 
-      if (!result.aborted && !result.stoppedByTool) {
-        if (sentAnyToken) {
-          this.send({ type: "text", token: "", last: true });
-        } else if (cleanFullText) {
-          this.send({ type: "text", token: cleanFullText, last: true });
-        }
+      if (!result.stoppedByTool) {
+        this.send({ type: "text", token: "", last: true });
       }
 
-      if (!this.inFlightCommitted && cleanFullText && !result.aborted) {
+      const spokenText = this.inFlightAssistantText.trim();
+      if (spokenText && !this.inFlightCommitted) {
         this.inFlightCommitted = true;
-        this.store.appendTurn(this.callerKey, {
+        const latest = this.store.appendTurn(this.callerKey, {
           role: "assistant",
-          content: cleanFullText,
-          extension: currentChar.extension,
-          characterName: currentChar.name,
+          content: spokenText,
+          speakerId,
+          speakerName,
+          stage: this.getState().activeMission.stage,
           timestamp: new Date().toISOString(),
-          language: this.activeLanguage,
+          language: this.getState().activeMission.activeLanguage,
         });
-      }
-
-      if (cleanFullText && !result.aborted) {
-        this.reconcileSpokenClues(currentChar.extension, cleanFullText);
-      }
-
-      const finalState = this.store.getOrCreateCase(this.callerKey, false);
-      this.eventBus.emitCaseState(finalState);
-
-      if (!result.aborted) {
+        this.eventBus.emitOperatorState(latest);
         this.eventBus.emitTelemetry({
           callerKey: this.callerKey,
           sessionId: this.sessionId,
           kind: "assistant_turn",
-          extension: currentChar.extension,
-          characterName: currentChar.name,
-          summary: cleanFullText || `(Executed tools: ${result.toolCallsExecuted.join(", ")})`,
-          latencyMs: result.firstTokenLatencyMs ?? Date.now() - turnStart,
-          meta: {
-            tools: result.toolCallsExecuted,
-            provider: this.llm.providerName,
-            model: this.llm.modelName,
-            language: this.activeLanguage,
-          },
+          speakerId,
+          speakerName,
+          stage: latest.activeMission.stage,
+          summary: `${speakerName}: "${spokenText.slice(0, 120)}${spokenText.length > 120 ? "…" : ""}"`,
+          latencyMs: result.firstTokenLatencyMs ?? undefined,
+          meta: { tools: result.toolCallsExecuted },
         });
-        // On real Twilio calls, silence watchdog is armed accurately by Twilio's
-        // `agentSpeaking: "off"` event; in local simulator mode, arm immediately.
-        if (this.isSimulator) {
-          this.armSilenceTimer();
-        }
+      }
+
+      if (!this.closed) {
+        this.resetSilenceTimer();
       }
     } catch (err) {
       if (abortController.signal.aborted) return;
@@ -504,801 +535,785 @@ export class ConversationRelaySession {
         callerKey: this.callerKey,
         sessionId: this.sessionId,
         kind: "error",
-        extension: this.activeExtension,
-        summary: `LLM turn error: ${errMsg}`,
+        speakerId,
+        speakerName,
+        summary: `LLM error (${this.llm.providerName}): ${errMsg}`,
       });
-      const fallback =
-        "Static on the storm line, Detective—say that again for me?";
-      this.send({ type: "text", token: fallback, last: true });
-      const stateAfterErr = this.store.appendTurn(this.callerKey, {
-        role: "assistant",
-        content: `${fallback} (Error: ${errMsg})`,
-        extension: this.activeExtension,
-        characterName: CHARACTERS[this.activeExtension].name,
-        timestamp: new Date().toISOString(),
-        language: this.activeLanguage,
-      });
-      this.eventBus.emitCaseState(stateAfterErr);
-    } finally {
-      if (this.activeAbortController === abortController) {
-        this.activeAbortController = null;
-      }
+      const recovery =
+        mission.activeSpeaker === "colette"
+          ? "Interférence détectée. Répétez le mot de passe, ou composez étoile neuf dièse."
+          : "[panting] Static just cut you out—say that again fast!";
+      this.send({ type: "text", token: recovery, last: true });
+      this.resetSilenceTimer();
     }
+  }
+
+  private buildHistoryMessages(state: OperatorState, mission: ActiveMission): LlmMessage[] {
+    return state.transcript.slice(-14).map((t) => ({
+      role: t.role,
+      content:
+        t.role === "assistant" && t.speakerId !== mission.activeSpeaker
+          ? `[Earlier — ${t.speakerName}]: ${t.content}`
+          : t.content,
+    }));
   }
 
   private handleInterrupt(msg: InterruptMessage): void {
-    const interruptedText = (msg.utteranceUntilInterrupt || "").trim();
+    const partial = (msg.utteranceUntilInterrupt ?? "").trim();
     const durationMs = Number(msg.durationUntilInterruptMs ?? 0);
-    const hadActiveStream = Boolean(this.activeAbortController);
 
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
+    // Filter out Twilio false-positive echo micro-interrupts.
+    if (durationMs > 0 && durationMs < 250 && partial.length === 0) {
+      return;
     }
 
-    if (!this.callerKey) return;
+    this.cancelInFlightGeneration();
 
-    const char = CHARACTERS[this.activeExtension];
+    const state = this.getState();
+    const mission = state.activeMission;
+    const speakerId = mission.activeSpeaker;
+    const speakerName = VOICE_CAST[speakerId].name;
 
-    // Ignore phantom 0ms/empty speaker-bleed interrupts after a turn already finished
-    // so we don't wipe the character's completed reply or trigger false scolding.
-    if (!hadActiveStream && !interruptedText && durationMs < 350) {
+    if (partial) {
+      this.store.replaceLastAssistantTurnOnInterrupt(this.callerKey, speakerId, partial);
+    }
+
+    let bargeInSavedJustNow = false;
+    // Flagship game moment: interrupting the survivor during Stage 1 before they touch
+    // the wrong wire awards a genuine Barge-In Save bonus!
+    if (mission.stage === "stage1_breaker" && !mission.stage1.bargeInSaved) {
+      mission.stage1.bargeInSaved = true;
+      mission.bargeInSaves += 1;
+      bargeInSavedJustNow = true;
+      this.store.saveOperator(state);
       this.eventBus.emitTelemetry({
         callerKey: this.callerKey,
         sessionId: this.sessionId,
-        kind: "twilio_info",
-        extension: this.activeExtension,
-        characterName: char.name,
-        summary: `Ignored micro-interrupt (${durationMs}ms, empty utterance) on Ext ${this.activeExtension}.`,
+        kind: "barge_in_save",
+        speakerId,
+        speakerName,
+        stage: mission.stage,
+        summary: `BARGE-IN SAVE! Operator cut off ${speakerName} before touching the ${mission.stage1.temptedWrongWire.toUpperCase()} wire!`,
+        meta: { durationMs, partial },
       });
-      return;
-    }
-
-    const effectiveSpoken = interruptedText || this.inFlightAssistantText.trim();
-
-    if (!this.inFlightCommitted && effectiveSpoken) {
-      this.inFlightCommitted = true;
-      this.store.appendTurn(this.callerKey, {
-        role: "assistant",
-        content: `${effectiveSpoken} [interrupted by caller]`,
-        extension: this.activeExtension,
-        characterName: char.name,
-        timestamp: new Date().toISOString(),
-        interrupted: true,
-        language: this.activeLanguage,
+    } else {
+      this.eventBus.emitTelemetry({
+        callerKey: this.callerKey,
+        sessionId: this.sessionId,
+        kind: "interrupt",
+        speakerId,
+        speakerName,
+        stage: mission.stage,
+        summary: `Caller barged in on ${speakerName} after ${durationMs}ms${partial ? ` ("${partial.slice(0, 60)}")` : ""}`,
+        meta: { durationMs, partial },
       });
-    } else if (interruptedText) {
-      this.store.replaceLastAssistantTurnOnInterrupt(
-        this.callerKey,
-        this.activeExtension,
-        interruptedText,
-      );
     }
 
-    const updated = this.store.recordInterruption(this.callerKey, this.activeExtension);
-
-    // Only instruct the NPC to react to being cut off when a real mid-sentence
-    // barge-in occurred (at least ~12 chars spoken or >= 350ms playback).
-    if (interruptedText.length >= 12 || durationMs >= 350) {
-      this.pendingInterruptContext = {
-        utteranceUntilInterrupt: effectiveSpoken || "...",
-      };
-    }
-
-    this.eventBus.emitCaseState(updated);
-    this.eventBus.emitTelemetry({
-      callerKey: this.callerKey,
-      sessionId: this.sessionId,
-      kind: "interrupt",
-      extension: this.activeExtension,
-      characterName: char.name,
-      summary: `Caller interrupted ${char.name} at ${durationMs}ms: "${effectiveSpoken || "(early cut-off)"}"`,
-      latencyMs: durationMs,
-      meta: {
-        utteranceUntilInterrupt: effectiveSpoken,
-        durationUntilInterruptMs: durationMs,
-      },
-    });
+    this.pendingInterruptContext = {
+      utteranceUntilInterrupt: partial,
+      bargeInSavedJustNow,
+    };
+    this.eventBus.emitOperatorState(this.getState());
   }
 
   private async handleDtmf(msg: DtmfMessage): Promise<void> {
-    const digit = (msg.digit || "").trim();
+    const digit = (msg.digit ?? "").trim();
     if (!digit) return;
 
     this.clearSilenceTimer();
+    const state = this.getState();
+    const mission = state.activeMission;
+
     this.eventBus.emitTelemetry({
-      callerKey: this.callerKey || "unknown",
+      callerKey: this.callerKey,
       sessionId: this.sessionId,
       kind: "dtmf",
-      extension: this.activeExtension,
-      summary: `Keypad digit pressed: ${digit}`,
-      meta: { digit, bufferBefore: this.dtmfBuffer },
+      speakerId: mission.activeSpeaker,
+      speakerName: VOICE_CAST[mission.activeSpeaker].name,
+      stage: mission.stage,
+      summary: `Keypad DTMF tone: ${digit}`,
+      meta: { digit },
     });
 
-    // '*' clears any partially dialed extension.
-    if (digit === "*") {
-      this.clearDtmfBuffer();
+    if (this.checkAndHandleTimeout(state)) return;
+
+    // Instant Stage 2.5 countermeasure: pressing '*' jams Director Vance immediately!
+    if (mission.stage === "stage2_hijack" && digit === "*") {
+      this.dtmfBuffer = "";
+      if (this.dtmfTimer) clearTimeout(this.dtmfTimer);
+      await this.triggerHijackJam("dtmf_star");
       return;
     }
 
-    // Pressing '0' immediately flashes back to Mabel (Switchboard Operator).
-    if (digit === "0" && this.dtmfBuffer.length === 0) {
-      await this.patchToExtension("0", "Caller flashed 0 on telephone keypad.");
-      return;
-    }
-
+    // Accumulate digits for Stage 2 blast door code (e.g. 583#) or Stage 3 backup (*9#)
     if (digit === "#") {
-      await this.flushDtmfBuffer();
+      if (this.dtmfTimer) clearTimeout(this.dtmfTimer);
+      const code = this.dtmfBuffer;
+      this.dtmfBuffer = "";
+      await this.processDtmfCode(code);
       return;
     }
 
     this.dtmfBuffer += digit;
 
-    if (this.dtmfBuffer.length >= 3) {
-      await this.flushDtmfBuffer();
+    // Immediate Stage 2 flush when 3 digits are entered and stage is blast door?
+    // Wait briefly (1.6s) in case user presses '#' right after the 3rd digit;
+    // flush immediately if buffer reaches 4+ digits.
+    if (this.dtmfTimer) clearTimeout(this.dtmfTimer);
+    if (this.dtmfBuffer.length >= 4) {
+      const code = this.dtmfBuffer;
+      this.dtmfBuffer = "";
+      await this.processDtmfCode(code);
       return;
     }
 
-    if (this.dtmfTimer) clearTimeout(this.dtmfTimer);
     this.dtmfTimer = setTimeout(() => {
-      void this.flushDtmfBuffer();
+      const code = this.dtmfBuffer;
+      this.dtmfBuffer = "";
+      void this.processDtmfCode(code);
     }, DTMF_FLUSH_MS);
   }
 
-  private async flushDtmfBuffer(): Promise<void> {
-    const code = this.dtmfBuffer;
-    this.clearDtmfBuffer();
-    if (!code) return;
+  private async processDtmfCode(rawCode: string): Promise<void> {
+    const cleaned = rawCode.trim();
+    if (!cleaned) return;
 
-    if (isValidExtension(code)) {
-      await this.patchToExtension(code, `Caller dialed extension ${code} via DTMF.`);
+    const state = this.getState();
+    const mission = state.activeMission;
+
+    if (mission.stage === "stage2_hijack" && cleaned.includes("*")) {
+      await this.triggerHijackJam("dtmf_star");
       return;
     }
 
-    const msg = `Extension ${code.split("").join(" ")} isn't plugged in tonight, Detective. Dial two oh four, three twelve, four oh nine, five oh one, or zero for Mabel.`;
-    this.send({ type: "text", token: msg, last: true });
-  }
+    if (mission.stage === "stage3_airlock") {
+      if (cleaned === "*9" || cleaned === "9" || cleaned === "*9#") {
+        await this.completeStage3Escape("dtmf_backup", "*9#");
+        return;
+      }
+      this.playSfx("spark-error");
+      this.speakDirect(
+        "colette",
+        "Code invalide. Dites le mot français ou composez étoile neuf dièse.",
+        "fr-FR",
+      );
+      return;
+    }
 
-  private clearDtmfBuffer(): void {
-    this.dtmfBuffer = "";
-    if (this.dtmfTimer) {
-      clearTimeout(this.dtmfTimer);
-      this.dtmfTimer = null;
+    if (mission.stage === "stage2_door") {
+      const digitsOnly = cleaned.replace(/\D/g, "").slice(-3);
+      if (digitsOnly.length === 3) {
+        await this.executeDoorCodeAttempt(digitsOnly, "dtmf");
+        return;
+      }
+      this.speakDirect(
+        mission.activeSpeaker,
+        `I only caught ${digitsOnly.length} digits—punch all three cipher digits plus pound!`,
+        "en-US",
+      );
+      return;
+    }
+
+    // If caller dials during Stage 1, gently nudge them to speak the wire color.
+    if (mission.stage === "stage1_breaker") {
+      this.speakDirect(
+        mission.activeSpeaker,
+        "Keypad's dead until aux power is back—tell me which wire to cut: red, cobalt, or amber!",
+        "en-US",
+      );
     }
   }
 
-  private handleInfo(msg: InfoMessage): void {
-    const valStr = typeof msg.value === "string" ? msg.value : undefined;
-    const summaryDetail = valStr ? `${msg.name}: ${valStr}` : msg.name;
-
-    this.eventBus.emitTelemetry({
-      callerKey: this.callerKey || "unknown",
-      sessionId: this.sessionId,
-      kind: "twilio_info",
-      extension: this.activeExtension,
-      summary: `Twilio info event: ${summaryDetail}`,
-      meta: typeof msg.value === "object" && msg.value !== null ? msg.value : { state: msg.value },
-    });
-
-    // Twilio Conversation Relay sends `agentSpeaking`, `clientSpeaking`, and `mediaPlaying`
-    // with string values "on" / "off". Only arm the silence watchdog once both agent TTS
-    // and switchboard ringback media are finished and the caller is silent.
-    if (msg.name === "agentSpeaking") {
-      this.agentSpeaking = valStr === "on";
-      if (this.agentSpeaking) {
-        this.clearSilenceTimer();
-      } else if (!this.clientSpeaking && !this.mediaPlaying) {
-        this.armSilenceTimer();
-      }
-    } else if (msg.name === "clientSpeaking") {
-      this.clientSpeaking = valStr === "on";
-      if (this.clientSpeaking) {
-        this.clearSilenceTimer();
-      }
-    } else if (msg.name === "mediaPlaying") {
-      this.mediaPlaying = valStr === "on";
-      if (this.mediaPlaying) {
-        this.clearSilenceTimer();
-      }
-    }
-  }
-
-  /**
-   * Executes an LLM tool call against SQLite + live Twilio Conversation Relay controls.
-   */
   private async executeTool(
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    const char = CHARACTERS[this.activeExtension];
+    const state = this.getState();
+    const mission = state.activeMission;
+
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
       kind: "tool_call",
-      extension: this.activeExtension,
-      characterName: char.name,
-      summary: `${char.name} invoked ${toolName}(${JSON.stringify(args)})`,
+      speakerId: mission.activeSpeaker,
+      speakerName: VOICE_CAST[mission.activeSpeaker].name,
+      stage: mission.stage,
+      summary: `Tool executed: ${toolName}(${JSON.stringify(args)})`,
       meta: { toolName, args },
     });
 
     switch (toolName) {
-      case "patch_extension": {
-        const target = String(args.extension ?? "");
-        if (!isValidExtension(target)) {
-          return {
-            ok: false,
-            data: {
-              error: `Unknown extension '${target}'. Valid extensions: 0, 204, 312, 409, 501.`,
-            },
-          };
+      case "cut_conduit": {
+        const color = normalizeWireColor(String(args.color ?? ""));
+        if (!color) {
+          return { ok: false, data: { error: "Need red, cobalt, or amber." } };
         }
-        const note = typeof args.operator_note === "string" ? args.operator_note : undefined;
-        await this.patchToExtension(target, note);
+        return this.executeCutConduit(color);
+      }
+
+      case "submit_door_code": {
+        const digits = String(args.code ?? "").replace(/\D/g, "").slice(0, 3);
+        if (digits.length !== 3) {
+          return { ok: false, data: { error: "Need a 3-digit door code." } };
+        }
+        return this.executeDoorCodeAttempt(digits, "voice");
+      }
+
+      case "reroute_signal": {
+        await this.triggerHijackJam("voice_tool");
         return {
           ok: true,
-          data: {
-            patchedTo: target,
-            characterName: CHARACTERS[target].name,
-          },
           stopTurnAfterTool: true,
+          data: { status: "rerouted_to_french_airlock" },
         };
       }
 
-      case "switch_language": {
-        const lang = args.language_code === "fr-FR" ? "fr-FR" : "en-US";
-        const reason =
-          typeof args.reason === "string" ? args.reason : "Character switched languages mid-call.";
-        if (this.activeLanguage !== lang) {
-          this.switchActiveLanguage(lang, reason);
-        }
-        return {
-          ok: true,
-          data: {
-            activeLanguage: lang,
-            alreadyActive: this.activeLanguage === lang,
-            voice: this.resolveVoiceFor(this.activeExtension, lang),
-          },
-          sideEffectOnly: true,
-        };
-      }
-
-      case "check_switchboard_log": {
-        const filter = String(args.room_filter ?? "all").trim();
-        const entries =
-          filter === "all" || !filter
-            ? SWITCHBOARD_LOG
-            : SWITCHBOARD_LOG.filter(
-                (entry) =>
-                  entry.fromRoom.includes(filter) || entry.toRoom.includes(filter),
-              );
-
-        const newlyUnlocked: string[] = [];
-        for (const entry of entries) {
-          if (entry.revealsClueId) {
-            const res = this.store.unlockClue(
-              this.callerKey,
-              entry.revealsClueId,
-              this.activeExtension,
-            );
-            if (res.newlyUnlocked && res.clue) {
-              newlyUnlocked.push(res.clue.clueId);
-              this.emitClueUnlocked(res.clue.clueId);
-            }
-          }
-        }
-        this.eventBus.emitCaseState(this.store.getOrCreateCase(this.callerKey, false));
-        return {
-          ok: true,
-          data: {
-            entries,
-            newlyUnlockedClues: newlyUnlocked,
-          },
-        };
-      }
-
-      case "inspect_crime_scene": {
-        const areaKey = String(args.area ?? "") as keyof typeof CRIME_SCENE_AREAS;
-        const area = CRIME_SCENE_AREAS[areaKey];
-        if (!area) {
+      case "verify_airlock_phrase": {
+        const phrase = String(args.phrase ?? "").trim();
+        if (matchesFrenchPassphrase(phrase, mission.stage3)) {
+          await this.completeStage3Escape("voice_tool", phrase);
           return {
-            ok: false,
-            data: { error: "Unknown area. Use teacup, safe, service_door, or desk." },
+            ok: true,
+            stopTurnAfterTool: true,
+            data: { status: "airlock_unlocked", escaped: true },
           };
         }
-        const unlocked = this.store.unlockClue(
-          this.callerKey,
-          area.clueId,
-          this.activeExtension,
-          area.finding,
-        );
-        if (unlocked.newlyUnlocked) {
-          this.emitClueUnlocked(area.clueId);
-        }
-        this.eventBus.emitCaseState(unlocked.state);
-        return {
-          ok: true,
-          data: {
-            area: area.label,
-            finding: area.finding,
-            clueId: area.clueId,
-            newlyUnlocked: unlocked.newlyUnlocked,
-          },
-        };
+        return this.recordStage3Mistake(phrase);
       }
 
-      case "record_clue": {
-        const clueId = String(args.clue_id ?? "");
-        const summary = typeof args.summary === "string" ? args.summary : undefined;
-        const res = this.store.unlockClue(
-          this.callerKey,
-          clueId,
-          this.activeExtension,
-          summary,
-        );
-        if (!res.clue) {
-          return { ok: false, data: { error: `Unknown clue_id '${clueId}'.` } };
-        }
-        if (res.newlyUnlocked) {
-          this.emitClueUnlocked(clueId);
-        }
-        this.eventBus.emitCaseState(res.state);
-        return {
-          ok: true,
-          data: { clueId, title: CLUES[clueId].title, newlyUnlocked: res.newlyUnlocked },
-          sideEffectOnly: true,
-        };
-      }
-
-      case "record_contradiction": {
-        const rawSuspect = String(args.suspect_extension ?? this.activeExtension);
-        const suspectExt: ExtensionId = isValidExtension(rawSuspect)
-          ? rawSuspect
-          : this.activeExtension;
-        const claim = String(args.claim ?? "Contradicted alibi claim.");
-        const clueId = String(args.contradicting_clue_id ?? "call_log_409_to_501");
-
-        const res = this.store.recordContradiction(
-          this.callerKey,
-          suspectExt,
-          claim,
-          clueId,
-        );
-        this.eventBus.emitCaseState(res.state);
-        this.eventBus.emitTelemetry({
-          callerKey: this.callerKey,
-          sessionId: this.sessionId,
-          kind: "contradiction_exposed",
-          extension: suspectExt,
-          characterName: CHARACTERS[suspectExt].name,
-          summary: `Lie exposed on Ext ${suspectExt} (${CHARACTERS[suspectExt].name}): ${claim}`,
-          meta: {
-            suspectExtension: suspectExt,
-            contradictingClueId: clueId,
-            nervousness: res.state.characterMemory[suspectExt].nervousness,
-          },
-        });
-        return {
-          ok: true,
-          data: {
-            exposed: true,
-            newlyExposed: res.newlyExposed,
-            nervousness: res.state.characterMemory[suspectExt].nervousness,
-          },
-          sideEffectOnly: true,
-        };
-      }
-
-      case "schedule_informant_callback": {
-        const delaySec = Math.max(5, Math.min(60, Number(args.delay_seconds ?? 15)));
-        const clueHint =
-          typeof args.clue_hint === "string"
-            ? args.clue_hint
-            : "Check Doctor Croft's charcoal overcoat by the north service stairs.";
-
-        const updated = this.store.markOutboundScheduled(this.callerKey);
-        this.eventBus.emitCaseState(updated);
-
-        if (this.callerPhoneE164 && this.config.twilioAccountSid && this.config.twilioAuthToken && this.config.twilioPhoneNumber) {
-          const check = validateOutboundDestination(this.callerPhoneE164, this.config);
-          if (check.valid && check.normalized) {
-            const rate = this.store.checkAndRecordOutboundRateLimit(
-              check.normalized,
-              this.config.maxOutboundPerNumberPerDay,
-            );
-            if (rate.allowed) {
-              const targetNumber = check.normalized;
-              const timer = setTimeout(() => {
-                void triggerOutboundInformantCall(targetNumber, clueHint, this.config)
-                  .then((call) => {
-                    this.eventBus.emitTelemetry({
-                      callerKey: this.callerKey,
-                      kind: "outbound_call",
-                      summary: `Anonymous bellhop outbound callback placed (${call.callSid}).`,
-                      meta: { callSid: call.callSid, status: call.status },
-                    });
-                  })
-                  .catch((err) => {
-                    this.eventBus.emitTelemetry({
-                      callerKey: this.callerKey,
-                      kind: "error",
-                      summary: `Outbound callback failed: ${err instanceof Error ? err.message : String(err)}`,
-                    });
-                  });
-              }, delaySec * 1000);
-              this.scheduledCallbacks.push(timer);
-              return {
-                ok: true,
-                data: { scheduled: true, mode: "twilio-pstn", delaySeconds: delaySec },
-              };
-            }
-          }
-        }
-
-        this.eventBus.emitTelemetry({
-          callerKey: this.callerKey,
-          sessionId: this.sessionId,
-          kind: "outbound_call",
-          summary: `Informant callback queued (${delaySec}s) — use the Case Board Outbound Trigger to dial any verified +1 phone number.`,
-          meta: { simulated: true, delaySeconds: delaySec, clueHint },
-        });
-        return {
-          ok: true,
-          data: {
-            scheduled: true,
-            mode: "simulated",
-            delaySeconds: delaySec,
-            note: "No live PSTN caller number attached; detective can trigger a live outbound call from the Case Board.",
-          },
-        };
-      }
-
-      case "send_case_dossier_sms": {
-        const state = this.store.getOrCreateCase(this.callerKey, false);
-        const clueLines =
-          state.clues.length > 0
-            ? state.clues.map((c) => `• ${CLUES[c.clueId]?.title ?? c.clueId}`).join("\n")
-            : "• No clues pinned yet — ask Mabel for the switchboard log!";
-        const smsText = `Hotel Bellweather Case Board\n${clueLines}\nRooms: 0 Mabel | 204 Eddie | 312 Clara | 409 Dr. Croft | 501 Sgt. Hale`;
-
-        if (!this.config.enableSmsDossier || !this.callerPhoneE164) {
-          return {
-            ok: false,
-            data: {
-              sent: false,
-              reason: "SMS dossier is disabled or caller has no PSTN number.",
-            },
-          };
-        }
-        try {
-          const sent = await sendCaseDossierSms(this.callerPhoneE164, smsText, this.config);
-          return { ok: true, data: { sent: true, messageSid: sent.messageSid } };
-        } catch (err) {
-          return {
-            ok: false,
-            data: { sent: false, error: err instanceof Error ? err.message : String(err) },
-          };
-        }
-      }
-
-      case "submit_accusation": {
-        const rawSuspect = String(args.suspect_ext ?? "");
-        const suspectExt: ExtensionId = isValidExtension(rawSuspect) ? rawSuspect : "409";
-        const motive = String(args.motive ?? "");
-        const keyEvidence = String(args.key_evidence ?? "");
-        const state = this.store.getOrCreateCase(this.callerKey, false);
-        const verdict = evaluateAccusation(suspectExt, motive, keyEvidence, state);
-        const updated = this.store.saveAccusation(this.callerKey, verdict);
-
-        this.eventBus.emitCaseState(updated);
-        this.eventBus.emitTelemetry({
-          callerKey: this.callerKey,
-          sessionId: this.sessionId,
-          kind: "accusation",
-          extension: "501",
-          characterName: CHARACTERS["501"].name,
-          summary: verdict.solved
-            ? `CASE SOLVED! Accused ${CHARACTERS[suspectExt].name} (Score: ${verdict.score}/100).`
-            : `Wrong accusation: ${CHARACTERS[suspectExt].name} (Score: ${verdict.score}/100).`,
-          meta: {
-            solved: verdict.solved,
-            score: verdict.score,
-            accusedExtension: suspectExt,
-          },
-        });
-
-        // Deliver Sergeant Hale's verdict immediately without an extra LLM round-trip.
+      case "end_call": {
+        const farewell =
+          String(args.farewell ?? "").trim() ||
+          "Copy that, Operator. Closing the emergency channel.";
         this.send({
-          type: "text",
-          token: verdict.verdictNarrative,
-          last: true,
-          interruptible: true,
+          type: "end",
+          handoffData: JSON.stringify({
+            reason: "operator_hangup",
+            farewell,
+            stage: mission.stage,
+          }),
         });
-        this.inFlightCommitted = true;
-        const stateAfterVerdict = this.store.appendTurn(this.callerKey, {
-          role: "assistant",
-          content: verdict.verdictNarrative,
-          extension: "501",
-          characterName: CHARACTERS["501"].name,
-          timestamp: new Date().toISOString(),
-          language: this.activeLanguage,
-        });
-        this.eventBus.emitCaseState(stateAfterVerdict);
-
         return {
           ok: true,
-          data: {
-            solved: verdict.solved,
-            score: verdict.score,
-            verdictNarrative: verdict.verdictNarrative,
-          },
           stopTurnAfterTool: true,
+          data: { status: "ending_call" },
         };
       }
 
       default:
-        return { ok: false, data: { error: `Unknown tool '${toolName}'.` } };
+        return { ok: false, data: { error: `Unknown tool: ${toolName}` } };
     }
   }
 
-  /**
-   * Patches the active phone call seamlessly to another hotel extension WITHOUT
-   * dropping the call: plays our synthesized vintage switchboard ring WAV,
-   * sends a Twilio Conversation Relay `config` message updating TTS voice,
-   * language, and speech hints, and speaks the new character's live greeting.
-   */
-  private async patchToExtension(
-    targetExt: ExtensionId,
-    reasonNote?: string,
-  ): Promise<void> {
-    const prevExt = this.activeExtension;
-    const prevState = this.store.getOrCreateCase(this.callerKey, false);
-    const alreadyVisited = prevState.characterMemory[targetExt].callsCount > 0;
-
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
+  private async executeCutConduit(color: WireColor): Promise<ToolExecutionResult> {
+    const state = this.getState();
+    const mission = state.activeMission;
+    if (mission.stage !== "stage1_breaker") {
+      return { ok: true, data: { alreadyCleared: true } };
     }
 
-    const targetChar = CHARACTERS[targetExt];
-    const targetLang = targetChar.ttsLanguage;
-    this.activeExtension = targetExt;
-    this.activeLanguage = targetLang;
-    this.pendingInterruptContext = null;
-    this.inFlightAssistantText = "";
-    this.inFlightCommitted = true;
+    mission.stage1.attempts += 1;
 
-    const updatedState = this.store.setExtensionAndLanguage(
-      this.callerKey,
-      targetExt,
-      targetLang,
-    );
-    this.persistSessionSnapshot();
+    if (color === mission.stage1.correctWire) {
+      mission.stage1.solved = true;
+      mission.stage = "stage2_door";
+      mission.panic = Math.max(28, mission.panic - 22);
+      this.store.saveOperator(state);
+      this.persistSessionSnapshot(mission);
 
-    // 1. Play vintage switchboard click / ringback effect inline over the call.
-    const audioPath = targetExt === "0" ? "/audio/click.wav" : "/audio/patch-ring.wav";
-    this.send({
-      type: "play",
-      source: `${this.config.publicBaseUrl}${audioPath}`,
-      loop: 1,
-      preemptible: false,
-      interruptible: false,
-    });
+      this.playSfx("power-up");
 
-    // 2. Dynamically switch Conversation Relay's voice, language, and hints mid-call.
-    this.sendVoiceConfig(targetExt, targetLang);
+      const survivorId = SCENARIOS[mission.scenarioId].survivorId;
+      const stampedSpoken = spellDigitsNaturally(mission.stage2.stampedDigits);
+      const line = `[sighs] [excited] YES! Cutting ${color} killed the surge—aux power's back! I'm at the blast door keypad now. The metal plate says Sector ${mission.stage2.sector}, digits ${stampedSpoken}. Punch the cipher code plus pound on your keypad!`;
 
-    // 3. Greet immediately in the new character's distinct voice.
-    const greeting =
-      alreadyVisited && prevExt !== targetExt
-        ? targetChar.returnGreeting
-        : targetChar.ringGreeting;
+      this.speakDirect(survivorId, line, "en-US");
 
-    this.send({
-      type: "text",
-      token: greeting,
-      last: true,
-      interruptible: true,
-    });
+      this.eventBus.emitOperatorState(this.getState());
+      this.eventBus.emitTelemetry({
+        callerKey: this.callerKey,
+        sessionId: this.sessionId,
+        kind: "stage_cleared",
+        speakerId: survivorId,
+        speakerName: VOICE_CAST[survivorId].name,
+        stage: "stage2_door",
+        summary: `STAGE 1 CLEARED! Cut ${color.toUpperCase()} wire. Blast door plate: Sector ${mission.stage2.sector} / ${mission.stage2.stampedDigits}.`,
+        meta: {
+          color,
+          sector: mission.stage2.sector,
+          stampedDigits: mission.stage2.stampedDigits,
+        },
+      });
 
-    const stateAfterGreeting = this.store.appendTurn(this.callerKey, {
-      role: "assistant",
-      content: greeting,
-      extension: targetExt,
-      characterName: targetChar.name,
-      timestamp: new Date().toISOString(),
-      language: targetLang,
-    });
+      this.resetSilenceTimer();
+      return {
+        ok: true,
+        stopTurnAfterTool: true,
+        data: { cleared: true, nextStage: "stage2_door" },
+      };
+    }
 
-    this.eventBus.emitCaseState(stateAfterGreeting);
+    // Wrong wire!
+    mission.mistakes += 1;
+    mission.penaltySec += MISTAKE_PENALTY_SEC;
+    mission.panic = Math.min(100, mission.panic + 20);
+    this.store.saveOperator(state);
+    this.playSfx("spark-error");
+
+    if (this.checkAndHandleTimeout(state)) {
+      return { ok: false, stopTurnAfterTool: true, data: { timedOut: true } };
+    }
+
+    this.eventBus.emitOperatorState(this.getState());
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
-      kind: "voice_switch",
-      extension: targetExt,
-      characterName: targetChar.name,
-      summary: `Patched Ext ${prevExt} → Ext ${targetExt} (${targetChar.name}, ${targetLang}, voice ${this.resolveVoiceFor(targetExt, targetLang)}).`,
-      meta: {
-        fromExtension: prevExt,
-        toExtension: targetExt,
-        ttsLanguage: targetLang,
-        voice: this.resolveVoiceFor(targetExt, targetLang),
-        reason: reasonNote,
-      },
+      kind: "error",
+      speakerId: mission.activeSpeaker,
+      speakerName: VOICE_CAST[mission.activeSpeaker].name,
+      stage: mission.stage,
+      summary: `WRONG WIRE (${color.toUpperCase()})! -${MISTAKE_PENALTY_SEC}s clock penalty.`,
+      meta: { color, penaltySec: MISTAKE_PENALTY_SEC },
     });
 
-    if (this.isSimulator) {
-      this.armSilenceTimer();
-    }
+    const survivorId = SCENARIOS[mission.scenarioId].survivorId;
+    const voltageSpoken = `${mission.stage1.voltage.replace("V", "")} volts ${mission.stage1.pattern.toLowerCase()}`;
+    this.speakDirect(
+      survivorId,
+      `[gasp] Ow—WRONG WIRE! ${color} just arced and shaved thirty seconds off our clock! The gauge says ${voltageSpoken}—check your breaker table and give me the right color!`,
+      "en-US",
+    );
+    this.resetSilenceTimer();
+
+    return {
+      ok: false,
+      stopTurnAfterTool: true,
+      data: {
+        cleared: false,
+        wrongColor: color,
+        penaltySec: MISTAKE_PENALTY_SEC,
+        remainingSec: getRemainingSeconds(mission),
+      },
+    };
   }
 
-  private switchActiveLanguage(
-    languageCode: SupportedLanguageCode,
-    reason: string,
-  ): void {
-    this.activeLanguage = languageCode;
-    const state = this.store.setExtensionAndLanguage(
-      this.callerKey,
-      this.activeExtension,
-      languageCode,
+  private async executeDoorCodeAttempt(
+    code: string,
+    via: "dtmf" | "voice",
+  ): Promise<ToolExecutionResult> {
+    const state = this.getState();
+    const mission = state.activeMission;
+    if (mission.stage !== "stage2_door") {
+      return { ok: true, data: { alreadyCleared: true } };
+    }
+
+    mission.stage2.attempts += 1;
+
+    if (code === mission.stage2.expectedCode) {
+      mission.stage2.solved = true;
+      mission.stage = "stage2_hijack";
+      mission.activeSpeaker = "vance";
+      mission.activeLanguage = "en-GB";
+      mission.panic = Math.min(95, mission.panic + 18);
+      this.store.saveOperator(state);
+      this.persistSessionSnapshot(mission);
+
+      // 1. Heavy metallic blast door unlock SFX
+      this.playSfx("blast-door");
+      // 2. Sudden static crackle + ominous tritone hijack SFX
+      this.playSfx("hijack-static");
+      // 3. LIVE MID-CALL TWILIO VOICE + LANGUAGE SWITCH -> Director Alistair Vance (en-GB)
+      this.sendVoiceConfig("vance", "en-GB");
+
+      const scenario = SCENARIOS[mission.scenarioId];
+      const vanceLine = `[slow, low voice] Impressive, Operator. You actually unlocked ${scenario.code}'s blast door. Pity I'm sealing the outer airlock on ${scenario.survivorName} right now—and hijacking your relay line to watch.`;
+      this.speakDirect("vance", vanceLine, "en-GB");
+
+      this.eventBus.emitOperatorState(this.getState());
+      this.eventBus.emitTelemetry({
+        callerKey: this.callerKey,
+        sessionId: this.sessionId,
+        kind: "stage_cleared",
+        speakerId: scenario.survivorId,
+        speakerName: scenario.survivorName,
+        stage: "stage2_hijack",
+        summary: `STAGE 2 CLEARED via ${via.toUpperCase()} (${code}#)! Blast door unsealed.`,
+        meta: { code, via },
+      });
+      this.eventBus.emitTelemetry({
+        callerKey: this.callerKey,
+        sessionId: this.sessionId,
+        kind: "hijack",
+        speakerId: "vance",
+        speakerName: VOICE_CAST.vance.name,
+        stage: "stage2_hijack",
+        summary: `SIGNAL HIJACKED! Live voice swap to Director Alistair Vance (en-GB). Press * to jam carrier.`,
+        meta: { voiceId: this.config.voices.bySpeaker.vance, language: "en-GB" },
+      });
+
+      this.resetSilenceTimer();
+      return {
+        ok: true,
+        stopTurnAfterTool: true,
+        data: { cleared: true, hijackedBy: "vance" },
+      };
+    }
+
+    // Wrong door code!
+    mission.mistakes += 1;
+    mission.penaltySec += MISTAKE_PENALTY_SEC;
+    mission.panic = Math.min(100, mission.panic + 16);
+    this.store.saveOperator(state);
+    this.playSfx("spark-error");
+
+    if (this.checkAndHandleTimeout(state)) {
+      return { ok: false, stopTurnAfterTool: true, data: { timedOut: true } };
+    }
+
+    const survivorId = SCENARIOS[mission.scenarioId].survivorId;
+    const stampedSpoken = spellDigitsNaturally(mission.stage2.stampedDigits);
+    this.speakDirect(
+      survivorId,
+      `[gasp] Red light—${code} was rejected and cost us thirty seconds! The plate reads Sector ${mission.stage2.sector}, digits ${stampedSpoken}. Recheck the cipher and try again!`,
+      "en-US",
     );
-    this.persistSessionSnapshot();
-    this.sendVoiceConfig(this.activeExtension, languageCode);
-    this.eventBus.emitCaseState(state);
+
+    this.eventBus.emitOperatorState(this.getState());
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "error",
+      speakerId: survivorId,
+      speakerName: VOICE_CAST[survivorId].name,
+      stage: "stage2_door",
+      summary: `WRONG BLAST DOOR CODE (${code}) via ${via}! -${MISTAKE_PENALTY_SEC}s penalty.`,
+      meta: { code, via },
+    });
+    this.resetSilenceTimer();
+
+    return {
+      ok: false,
+      stopTurnAfterTool: true,
+      data: { cleared: false, attemptedCode: code },
+    };
+  }
+
+  private async triggerHijackJam(via: string): Promise<void> {
+    const state = this.getState();
+    const mission = state.activeMission;
+    if (mission.stage !== "stage2_hijack") return;
+
+    this.cancelInFlightGeneration();
+    mission.stage3.hijackJammed = true;
+    mission.stage = "stage3_airlock";
+    mission.activeSpeaker = "colette";
+    mission.activeLanguage = "fr-FR";
+    this.store.saveOperator(state);
+    this.persistSessionSnapshot(mission);
+
+    // 1. Radio frequency jump static SFX
+    this.playSfx("hijack-static");
+    // 2. LIVE MID-CALL MULTILINGUAL VOICE SWITCH -> Colette (fr-FR)
+    this.sendVoiceConfig("colette", "fr-FR");
+
+    const coletteLine = `Signal brouillé. Sas auxiliaire Schneider actif. Prononcez le mot de passe français sur votre terminal — ou composez étoile neuf dièse.`;
+    this.speakDirect("colette", coletteLine, "fr-FR");
+
+    this.eventBus.emitOperatorState(this.getState());
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
       kind: "language_switch",
-      extension: this.activeExtension,
-      characterName: CHARACTERS[this.activeExtension].name,
-      summary: `${CHARACTERS[this.activeExtension].name} switched live TTS language to ${languageCode} (${reason}).`,
+      speakerId: "colette",
+      speakerName: VOICE_CAST.colette.name,
+      stage: "stage3_airlock",
+      summary: `Vance jammed (${via})! Live fr-FR switch to Colette · Schneider Airlock.`,
       meta: {
-        ttsLanguage: languageCode,
-        voice: this.resolveVoiceFor(this.activeExtension, languageCode),
-        reason,
+        via,
+        language: "fr-FR",
+        voiceId: this.config.voices.bySpeaker.colette,
       },
     });
+    this.resetSilenceTimer();
   }
 
-  private resolveVoiceFor(
-    extension: ExtensionId,
-    languageCode: SupportedLanguageCode,
-  ): string {
-    if (extension === "312" && languageCode === "fr-FR") {
-      return this.config.voices.claraFrench;
+  private async recordStage3Mistake(phrase: string): Promise<ToolExecutionResult> {
+    const state = this.getState();
+    const mission = state.activeMission;
+    mission.stage3.attempts += 1;
+    mission.mistakes += 1;
+    mission.penaltySec += 15;
+    this.store.saveOperator(state);
+    this.playSfx("spark-error");
+
+    if (this.checkAndHandleTimeout(state)) {
+      return { ok: false, stopTurnAfterTool: true, data: { timedOut: true } };
     }
-    return this.config.voices.byExtension[extension];
-  }
 
-  /**
-   * Emits a Twilio Conversation Relay `config` WebSocket message updating TTS voice
-   * and active `ttsLanguage`, plus a `hints` shorthand message targeting the active
-   * transcription stream (including Deepgram `multi`), without dropping the call.
-   */
-  private sendVoiceConfig(
-    extension: ExtensionId,
-    languageCode: SupportedLanguageCode,
-  ): void {
-    const char = CHARACTERS[extension];
-    const voice = this.resolveVoiceFor(extension, languageCode);
-
-    const configMsg: ConfigMessage = {
-      type: "config",
-      language: {
-        code: languageCode,
-        ttsProvider: this.config.voices.provider,
-        voice,
-      },
-      session: {
-        ttsLanguage: languageCode,
-      },
+    this.speakDirect(
+      "colette",
+      `Mot de passe refusé. Lisez le mot français sur votre terminal — ou composez étoile neuf dièse.`,
+      "fr-FR",
+    );
+    this.eventBus.emitOperatorState(this.getState());
+    this.resetSilenceTimer();
+    return {
+      ok: false,
+      stopTurnAfterTool: true,
+      data: { matched: false, attemptedPhrase: phrase },
     };
-    this.send(configMsg);
-    this.send({
-      type: "hints",
-      hints: char.speechHints.join(","),
-    });
   }
 
-  /**
-   * Safety net for fast voice LLMs: if a character speaks a known secret aloud
-   * without also invoking `record_clue`, pin the corresponding clue so the live
-   * Case Board stays 100% consistent with what the caller heard.
-   */
-  private reconcileSpokenClues(extension: ExtensionId, spokenText: string): void {
-    const t = spokenText.toLowerCase();
-    const toUnlock: string[] = [];
+  private async completeStage3Escape(via: string, input: string): Promise<void> {
+    const state = this.getState();
+    const mission = state.activeMission;
+    if (mission.stage !== "stage3_airlock") return;
 
-    if (extension === "204") {
-      if (/(charcoal\s+overcoat|charcoal\s+coat|service\s+stair)/.test(t)) {
-        toUnlock.push("eddie_saw_charcoal_coat");
-      }
-    } else if (extension === "312") {
-      if (/(passkey|passe-partout|clé\s+de\s+service|vanity|coiffeuse)/.test(t)) {
-        toUnlock.push("clara_missing_passkey");
-      }
-      if (
-        /(forty\s+thousand|40,000|quarante\s+mille|baccarat|promissory\s+note|reconnaissance\s+de\s+dette|iou)/.test(
-          t,
-        )
-      ) {
-        toUnlock.push("clara_french_iou_motive");
-      }
-    } else if (extension === "501") {
-      if (/(chloral\s+hydrate|sedative|bitter\s+almond)/.test(t)) {
-        toUnlock.push("forensic_chloral_tea");
-      }
-      if (/(cufflink|j\.?\s*c\.?)/.test(t)) {
-        toUnlock.push("forensic_jc_cufflink");
-      }
-      if (/(promissory\s+notes|velvet\s+ledger|medical\s+board)/.test(t)) {
-        toUnlock.push("forensic_missing_iou");
-      }
-    }
+    this.cancelInFlightGeneration();
 
-    for (const clueId of toUnlock) {
-      const res = this.store.unlockClue(this.callerKey, clueId, extension);
-      if (res.newlyUnlocked) {
-        this.emitClueUnlocked(clueId);
-      }
-    }
-  }
+    const nowMs = Date.now();
+    const remainingSec = getRemainingSeconds(mission, nowMs);
+    const rank = computeEscapeRank(remainingSec, mission.mistakes, mission.bargeInSaves);
+    const survivorId = SCENARIOS[mission.scenarioId].survivorId;
 
-  private emitClueUnlocked(clueId: string): void {
-    const def = CLUES[clueId];
-    if (!def) return;
+    mission.stage3.solved = true;
+    mission.stage = "escaped";
+    mission.endedAtMs = nowMs;
+    mission.remainingSecAtEnd = remainingSec;
+    mission.rank = rank;
+    mission.panic = 8;
+    mission.activeSpeaker = survivorId;
+    mission.activeLanguage = "en-US";
+    this.store.saveOperator(state);
+    this.persistSessionSnapshot(mission);
+
+    // 1. Colette confirms in French
+    this.speakDirect("colette", "Accès autorisé. Sas ouvert.", "fr-FR");
+    // 2. Decompression whoosh + triumphant major chord SFX
+    this.playSfx("airlock-open");
+    // 3. LIVE MID-CALL VOICE SWITCH BACK TO SURVIVOR (en-US)
+    this.sendVoiceConfig(survivorId, "en-US");
+
+    const bargeNote =
+      mission.bargeInSaves > 0
+        ? "And seriously—cutting me off before I grabbed that wire saved my life. "
+        : "";
+    const victoryLine = `[laughs] [panting] Fresh air! I'm out—oh my god, I'm actually outside! ${bargeNote}You pulled me out with ${remainingSec} seconds left—Rank ${rank}, Operator. I owe you everything!`;
+    this.speakDirect(survivorId, victoryLine, "en-US");
+
+    const updated = this.store.recordCompletedMission(
+      this.callerKey,
+      mission,
+      true,
+      rank,
+      remainingSec,
+    );
+    const leaderboard = this.store.getLeaderboard();
+
+    this.eventBus.emitOperatorState(updated);
+    this.eventBus.emitLeaderboard(leaderboard);
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
-      kind: "clue_unlocked",
-      extension: this.activeExtension,
-      characterName: CHARACTERS[this.activeExtension].name,
-      summary: `Clue pinned: ${def.title}`,
-      meta: { clueId, category: def.category, isKeyEvidence: def.isKeyEvidence },
+      kind: "mission_escaped",
+      speakerId: survivorId,
+      speakerName: VOICE_CAST[survivorId].name,
+      stage: "escaped",
+      summary: `SURVIVOR ESCAPED (${via}: ${input})! Rank ${rank} · ${remainingSec}s remaining · ${mission.bargeInSaves} barge-in save(s).`,
+      meta: { via, input, rank, remainingSec, bargeInSaves: mission.bargeInSaves },
+    });
+
+    if (this.config.enableSmsDebrief && this.callerPhoneE164) {
+      void sendRescueDebriefSms(
+        this.callerPhoneE164,
+        `DEAD SIGNAL DEBRIEF — ${SCENARIOS[mission.scenarioId].survivorName} ESCAPED! Rank ${rank} | ${remainingSec}s left | Seed ${mission.seedCode}. Call back anytime to run the next sector.`,
+        this.config,
+      ).catch(() => {});
+    }
+
+    this.resetSilenceTimer();
+  }
+
+  private checkAndHandleTimeout(state: OperatorState): boolean {
+    const mission = state.activeMission;
+    if (mission.stage === "escaped" || mission.stage === "failed") return false;
+
+    const remaining = getRemainingSeconds(mission);
+    if (remaining > 0) return false;
+
+    mission.stage = "failed";
+    mission.endedAtMs = Date.now();
+    mission.remainingSecAtEnd = 0;
+    mission.rank = "F";
+    mission.panic = 100;
+    const survivorId = SCENARIOS[mission.scenarioId].survivorId;
+    mission.activeSpeaker = survivorId;
+    mission.activeLanguage = "en-US";
+    this.store.saveOperator(state);
+
+    this.playSfx("spark-error");
+    this.sendVoiceConfig(survivorId, "en-US");
+    this.speakDirect(
+      survivorId,
+      "[panting] [gasp] Zero on the clock—the bulkhead just sealed completely! Signal's breaking up... Operator, reset the relay and try again!",
+      "en-US",
+    );
+
+    const updated = this.store.recordCompletedMission(
+      this.callerKey,
+      mission,
+      false,
+      "F",
+      0,
+    );
+    this.eventBus.emitOperatorState(updated);
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "mission_failed",
+      speakerId: survivorId,
+      speakerName: VOICE_CAST[survivorId].name,
+      stage: "failed",
+      summary: `SIGNAL LOST — Countdown reached 00:00 on ${SCENARIOS[mission.scenarioId].title}.`,
+    });
+    return true;
+  }
+
+  private speakDirect(
+    speakerId: SpeakerId,
+    text: string,
+    language: SupportedLanguageCode,
+  ): void {
+    const clean = sanitizeSpokenText(text);
+    this.send({ type: "text", token: clean, last: true });
+    const latest = this.store.appendTurn(this.callerKey, {
+      role: "assistant",
+      content: clean,
+      speakerId,
+      speakerName: VOICE_CAST[speakerId].name,
+      stage: this.getState().activeMission.stage,
+      timestamp: new Date().toISOString(),
+      language,
+    });
+    this.eventBus.emitOperatorState(latest);
+  }
+
+  private playSfx(name: SfxName): void {
+    const source = `${this.config.publicBaseUrl}/audio/${name}.wav`;
+    this.send({
+      type: "play",
+      source,
+      loop: 1,
+      interruptible: false,
+      preemptible: false,
+    });
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "sfx_play",
+      summary: `SFX played: /audio/${name}.wav`,
+      meta: { sfx: name, source },
     });
   }
 
-  private persistSessionSnapshot(): void {
-    if (!this.sessionId || !this.callerKey) return;
+  private sendVoiceConfig(
+    speakerId: SpeakerId,
+    language: SupportedLanguageCode,
+  ): void {
+    const voice = this.config.voices.bySpeaker[speakerId];
+    const configMsg: ConfigMessage = {
+      type: "config",
+      language: {
+        code: language,
+        ttsProvider: this.config.voices.provider,
+        voice,
+        transcriptionProvider: "Deepgram",
+        speechModel: "nova-3-general",
+        ...(this.config.voices.provider === "ElevenLabs"
+          ? { elevenlabsTextNormalization: "off" as const }
+          : {}),
+      },
+      session: {
+        ttsLanguage: language,
+        transcriptionLanguage: language === "fr-FR" ? "fr-FR" : "multi",
+      },
+    };
+    this.send(configMsg);
+
+    const hints = VOICE_CAST[speakerId].speechHints.join(",");
+    if (hints) {
+      this.send({ type: "hints", hints });
+    }
+
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey,
+      sessionId: this.sessionId,
+      kind: "voice_switch",
+      speakerId,
+      speakerName: VOICE_CAST[speakerId].name,
+      summary: `Twilio config -> ${VOICE_CAST[speakerId].name} (${language}, ${voice})`,
+      meta: { voice, language },
+    });
+  }
+
+  private handleInfo(msg: InfoMessage): void {
+    const rawName = (msg.name ?? "").trim();
+    const rawValue =
+      typeof msg.value === "string" ? msg.value.trim().toLowerCase() : "";
+
+    if (rawName === "agentSpeaking") {
+      this.agentSpeaking = rawValue === "on";
+      if (this.agentSpeaking) {
+        this.clearSilenceTimer();
+      } else {
+        this.resetSilenceTimer();
+      }
+    } else if (rawName === "clientSpeaking") {
+      this.clientSpeaking = rawValue === "on";
+      if (this.clientSpeaking) {
+        this.clearSilenceTimer();
+      } else {
+        this.resetSilenceTimer();
+      }
+    } else if (rawName === "mediaPlaying") {
+      this.mediaPlaying = rawValue === "on";
+      if (this.mediaPlaying) {
+        this.clearSilenceTimer();
+      } else {
+        this.resetSilenceTimer();
+      }
+    }
+
+    this.eventBus.emitTelemetry({
+      callerKey: this.callerKey || "unknown",
+      sessionId: this.sessionId || undefined,
+      kind: "twilio_info",
+      summary: rawName
+        ? `Twilio info: ${rawName}=${rawValue || "ok"}`
+        : "Twilio info event",
+      meta: { name: rawName, value: rawValue, raw: msg },
+    });
+  }
+
+  private persistSessionSnapshot(mission: ActiveMission): void {
+    if (!this.sessionId) return;
     this.store.saveSessionSnapshot({
       sessionId: this.sessionId,
       callSid: this.callSid,
       callerKey: this.callerKey,
-      activeExtension: this.activeExtension,
-      activeLanguage: this.activeLanguage,
+      activeSpeaker: mission.activeSpeaker,
+      activeLanguage: mission.activeLanguage,
+      scenarioId: mission.scenarioId,
       updatedAt: new Date().toISOString(),
     });
   }
 
-  private armSilenceTimer(): void {
-    this.clearSilenceTimer();
-    if (this.silenceNudgedThisTurn || this.closed || this.silenceTimeoutMs <= 0) return;
-
-    this.silenceTimer = setTimeout(() => {
-      if (
-        this.closed ||
-        this.activeAbortController ||
-        this.agentSpeaking ||
-        this.clientSpeaking ||
-        this.mediaPlaying
-      ) {
-        return;
-      }
-      this.silenceNudgedThisTurn = true;
-      const char = CHARACTERS[this.activeExtension];
-      const nudge =
-        this.activeExtension === "0"
-          ? "Detective, you still on the wire? Ask for tonight's call log or press two oh four, three twelve, four oh nine, or five oh one."
-          : `Hello? Detective, are you still there on line ${this.activeExtension.split("").join(" ")}? Press zero anytime if you want Mabel back at the switchboard.`;
-      this.send({ type: "text", token: nudge, last: true, interruptible: true });
-      this.eventBus.emitTelemetry({
-        callerKey: this.callerKey,
-        sessionId: this.sessionId,
-        kind: "assistant_turn",
-        extension: this.activeExtension,
-        characterName: char.name,
-        summary: `[Silence watchdog] ${nudge}`,
-      });
-    }, this.silenceTimeoutMs);
+  private cancelInFlightGeneration(): void {
+    if (this.activeAbortController) {
+      this.activeAbortController.abort();
+      this.activeAbortController = null;
+    }
+    this.activeTurnSeq += 1;
   }
 
   private clearSilenceTimer(): void {
@@ -1308,56 +1323,80 @@ export class ConversationRelaySession {
     }
   }
 
+  private resetSilenceTimer(): void {
+    this.clearSilenceTimer();
+    if (
+      this.closed ||
+      this.silenceNudgedThisTurn ||
+      this.agentSpeaking ||
+      this.clientSpeaking ||
+      this.mediaPlaying
+    ) {
+      return;
+    }
+    const state = this.getState();
+    const mission = state.activeMission;
+    if (mission.stage === "escaped" || mission.stage === "failed") return;
+
+    this.silenceTimer = setTimeout(() => {
+      if (
+        this.closed ||
+        this.agentSpeaking ||
+        this.clientSpeaking ||
+        this.mediaPlaying
+      ) {
+        return;
+      }
+      const latest = this.getState();
+      if (this.checkAndHandleTimeout(latest)) return;
+      const m = latest.activeMission;
+      if (m.stage === "escaped" || m.stage === "failed") return;
+
+      this.silenceNudgedThisTurn = true;
+      let nudge = "";
+      if (m.stage === "stage1_breaker") {
+        nudge = `[panting] Operator, you still there?! Meter's ${m.stage1.voltage} ${m.stage1.pattern.toLowerCase()}—which wire do I cut?`;
+      } else if (m.stage === "stage2_door") {
+        nudge = `Hello?! Sector ${m.stage2.sector}, digits ${spellDigitsNaturally(m.stage2.stampedDigits)}—punch the cipher code plus pound!`;
+      } else if (m.stage === "stage2_hijack") {
+        nudge = `[chuckles] Speechless, Operator? That countdown won't wait forever.`;
+      } else if (m.stage === "stage3_airlock") {
+        nudge = `Sas en attente. Prononcez le mot français, ou composez étoile neuf dièse.`;
+      }
+      if (nudge) {
+        this.speakDirect(m.activeSpeaker, nudge, m.activeLanguage);
+      }
+    }, this.silenceTimeoutMs);
+  }
+
   private armMaxDurationGuard(): void {
     if (this.maxDurationTimer) clearTimeout(this.maxDurationTimer);
-    const maxMs = this.config.maxCallDurationSeconds * 1000;
     this.maxDurationTimer = setTimeout(() => {
       if (this.closed) return;
-      const signOff =
-        "The storm just knocked the trunk line loose, Detective—call right back and Mabel will pick up right where your case board left off!";
-      this.send({ type: "text", token: signOff, last: true, interruptible: false });
       this.send({
         type: "end",
         handoffData: JSON.stringify({
-          reasonCode: "max-duration-guard",
-          farewell: "Line cleared to protect the hotel switchboard. Call back anytime!",
+          reason: "max_duration_reached",
+          farewell: "Emergency relay link timed out. Call back anytime to open a fresh signal.",
         }),
       });
-    }, maxMs);
+    }, this.config.maxCallDurationSeconds * 1000);
   }
 
   private cleanup(): void {
     if (this.closed) return;
     this.closed = true;
+    this.cancelInFlightGeneration();
     this.clearSilenceTimer();
-    this.clearDtmfBuffer();
-    if (this.maxDurationTimer) {
-      clearTimeout(this.maxDurationTimer);
-      this.maxDurationTimer = null;
-    }
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
-    }
-    // Keep active_sessions snapshot around for Twilio applicationReconnect recovery;
-    // only emit call_end telemetry for observability.
+    if (this.dtmfTimer) clearTimeout(this.dtmfTimer);
+    if (this.maxDurationTimer) clearTimeout(this.maxDurationTimer);
     if (this.callerKey) {
       this.eventBus.emitTelemetry({
         callerKey: this.callerKey,
         sessionId: this.sessionId || undefined,
         kind: "call_end",
-        extension: this.activeExtension,
-        characterName: CHARACTERS[this.activeExtension].name,
-        summary: `Call WebSocket closed (Ext ${this.activeExtension}). Case state persisted for future callbacks.`,
+        summary: "Emergency relay WebSocket closed.",
       });
     }
-  }
-
-  /** Exposed for clean server shutdown during tests. */
-  public cancelScheduledCallbacks(): void {
-    for (const timer of this.scheduledCallbacks) {
-      clearTimeout(timer);
-    }
-    this.scheduledCallbacks = [];
   }
 }
