@@ -44,7 +44,11 @@ export interface InterruptMessage {
 export interface InfoMessage {
   type: "info";
   name: string;
-  value?: Record<string, unknown>;
+  /**
+   * Twilio sends string values ("on" / "off") for speaker/media events
+   * (`agentSpeaking`, `clientSpeaking`, `mediaPlaying`) and objects for `configUpdated`.
+   */
+  value?: string | Record<string, unknown>;
 }
 
 export interface ErrorMessage {

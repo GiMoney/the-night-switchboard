@@ -31,6 +31,7 @@ import type {
 } from "../types/twilio.js";
 import { sendCaseDossierSms, triggerOutboundInformantCall } from "./client.js";
 import { validateOutboundDestination } from "./security.js";
+import { buildWelcomeGreeting } from "./twiml.js";
 
 export interface RelaySessionDeps {
   ws: WebSocket;
@@ -44,7 +45,7 @@ export interface RelaySessionDeps {
 }
 
 const DTMF_FLUSH_MS = 1600;
-const DEFAULT_SILENCE_TIMEOUT_MS = 18_000;
+const DEFAULT_SILENCE_TIMEOUT_MS = 25_000;
 
 export class ConversationRelaySession {
   private readonly ws: WebSocket;
@@ -75,6 +76,9 @@ export class ConversationRelaySession {
 
   private silenceTimer: NodeJS.Timeout | null = null;
   private silenceNudgedThisTurn = false;
+  private agentSpeaking = false;
+  private clientSpeaking = false;
+  private mediaPlaying = false;
   private maxDurationTimer: NodeJS.Timeout | null = null;
   private scheduledCallbacks: NodeJS.Timeout[] = [];
   private closed = false;
@@ -207,7 +211,9 @@ export class ConversationRelaySession {
       requestedStart && isValidExtension(requestedStart) ? requestedStart : "0";
     this.activeLanguage = CHARACTERS[this.activeExtension].ttsLanguage;
 
+    const priorStateSnapshot = this.store.getOrCreateCase(this.callerKey, false);
     const caseState = this.store.getOrCreateCase(this.callerKey, true);
+    void caseState;
     this.store.setExtensionAndLanguage(
       this.callerKey,
       this.activeExtension,
@@ -216,7 +222,27 @@ export class ConversationRelaySession {
     this.persistSessionSnapshot();
 
     const updatedState = this.store.getOrCreateCase(this.callerKey, false);
-    this.eventBus.emitCaseState(updatedState);
+    const opening = buildWelcomeGreeting({
+      config: this.config,
+      callerKey: this.callerKey,
+      caseState: priorStateSnapshot,
+      entryMode: this.entryMode,
+      startingExtension: this.activeExtension,
+      clueHint: custom.clueHint,
+    });
+
+    // Record the opening greeting in the live Case Board transcript for both
+    // real Twilio calls (where TwiML speaks welcomeGreeting) and the simulator.
+    const stateWithOpening = this.store.appendTurn(this.callerKey, {
+      role: "assistant",
+      content: opening,
+      extension: this.activeExtension,
+      characterName: CHARACTERS[this.activeExtension].name,
+      timestamp: new Date().toISOString(),
+      language: this.activeLanguage,
+    });
+
+    this.eventBus.emitCaseState(stateWithOpening);
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
@@ -232,22 +258,9 @@ export class ConversationRelaySession {
       },
     });
 
-    // In local simulator mode (no TwiML welcomeGreeting played by Twilio), send Mabel's opening line.
+    // In local simulator mode (no TwiML welcomeGreeting played by Twilio), send the opening text frame.
     if (this.isSimulator) {
-      const opening =
-        updatedState.callCount > 1 && updatedState.clues.length > 0
-          ? `Hotel Bellweather switchboard, Mabel here—welcome back, Detective! You've got ${updatedState.clues.length} clues on your board. Want my ledger or a room extension?`
-          : CHARACTERS[this.activeExtension].ringGreeting;
       this.send({ type: "text", token: opening, last: true });
-      this.store.appendTurn(this.callerKey, {
-        role: "assistant",
-        content: opening,
-        extension: this.activeExtension,
-        characterName: CHARACTERS[this.activeExtension].name,
-        timestamp: new Date().toISOString(),
-        language: this.activeLanguage,
-      });
-      this.eventBus.emitCaseState(this.store.getOrCreateCase(this.callerKey, false));
     }
 
     this.armMaxDurationGuard();
@@ -366,10 +379,26 @@ export class ConversationRelaySession {
           });
         },
         executeTool: async (toolName, args) => {
-          if (sentAnyToken && toolName === "patch_extension") {
-            // Finalize the outgoing speaker's transition sentence before switching voices.
-            this.send({ type: "text", token: "", last: true });
-            sentAnyToken = false;
+          if (toolName === "patch_extension") {
+            if (sentAnyToken) {
+              // Finalize the outgoing speaker's transition sentence before switching voices.
+              this.send({ type: "text", token: "", last: true });
+              sentAnyToken = false;
+            }
+            // Commit outgoing character's spoken transition line BEFORE the new character's greeting
+            // so the Case Board transcript always preserves chronological speaking order.
+            const transitionText = this.inFlightAssistantText.trim();
+            if (!this.inFlightCommitted && transitionText) {
+              this.inFlightCommitted = true;
+              this.store.appendTurn(this.callerKey, {
+                role: "assistant",
+                content: transitionText,
+                extension: currentChar.extension,
+                characterName: currentChar.name,
+                timestamp: new Date().toISOString(),
+                language: this.activeLanguage,
+              });
+            }
           }
           return this.executeTool(toolName, args);
         },
@@ -416,7 +445,11 @@ export class ConversationRelaySession {
             language: this.activeLanguage,
           },
         });
-        this.armSilenceTimer();
+        // On real Twilio calls, silence watchdog is armed accurately by Twilio's
+        // `agentSpeaking: "off"` event; in local simulator mode, arm immediately.
+        if (this.isSimulator) {
+          this.armSilenceTimer();
+        }
       }
     } catch (err) {
       if (abortController.signal.aborted) return;
@@ -567,18 +600,38 @@ export class ConversationRelaySession {
   }
 
   private handleInfo(msg: InfoMessage): void {
+    const valStr = typeof msg.value === "string" ? msg.value : undefined;
+    const summaryDetail = valStr ? `${msg.name}: ${valStr}` : msg.name;
+
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey || "unknown",
       sessionId: this.sessionId,
       kind: "twilio_info",
       extension: this.activeExtension,
-      summary: `Twilio info event: ${msg.name}`,
-      meta: msg.value,
+      summary: `Twilio info event: ${summaryDetail}`,
+      meta: typeof msg.value === "object" && msg.value !== null ? msg.value : { state: msg.value },
     });
 
-    // Start silence watchdog accurately when Conversation Relay confirms TTS playback finished.
-    if (msg.name === "speakerEvent" && msg.value?.event === "agentSpeakingEnded") {
-      this.armSilenceTimer();
+    // Twilio Conversation Relay sends `agentSpeaking`, `clientSpeaking`, and `mediaPlaying`
+    // with string values "on" / "off". Only arm the silence watchdog once both agent TTS
+    // and switchboard ringback media are finished and the caller is silent.
+    if (msg.name === "agentSpeaking") {
+      this.agentSpeaking = valStr === "on";
+      if (this.agentSpeaking) {
+        this.clearSilenceTimer();
+      } else if (!this.clientSpeaking && !this.mediaPlaying) {
+        this.armSilenceTimer();
+      }
+    } else if (msg.name === "clientSpeaking") {
+      this.clientSpeaking = valStr === "on";
+      if (this.clientSpeaking) {
+        this.clearSilenceTimer();
+      }
+    } else if (msg.name === "mediaPlaying") {
+      this.mediaPlaying = valStr === "on";
+      if (this.mediaPlaying) {
+        this.clearSilenceTimer();
+      }
     }
   }
 
@@ -1003,7 +1056,9 @@ export class ConversationRelaySession {
       },
     });
 
-    this.armSilenceTimer();
+    if (this.isSimulator) {
+      this.armSilenceTimer();
+    }
   }
 
   private switchActiveLanguage(
@@ -1045,9 +1100,9 @@ export class ConversationRelaySession {
   }
 
   /**
-   * Emits a Twilio Conversation Relay `config` WebSocket message updating TTS voice,
-   * active `ttsLanguage`, and room-specific Deepgram recognition `hints` without
-   * dropping audio or reconnecting.
+   * Emits a Twilio Conversation Relay `config` WebSocket message updating TTS voice
+   * and active `ttsLanguage`, plus a `hints` shorthand message targeting the active
+   * transcription stream (including Deepgram `multi`), without dropping the call.
    */
   private sendVoiceConfig(
     extension: ExtensionId,
@@ -1062,13 +1117,16 @@ export class ConversationRelaySession {
         code: languageCode,
         ttsProvider: this.config.voices.provider,
         voice,
-        hints: char.speechHints.join(","),
       },
       session: {
         ttsLanguage: languageCode,
       },
     };
     this.send(configMsg);
+    this.send({
+      type: "hints",
+      hints: char.speechHints.join(","),
+    });
   }
 
   private emitClueUnlocked(clueId: string): void {
@@ -1102,7 +1160,15 @@ export class ConversationRelaySession {
     if (this.silenceNudgedThisTurn || this.closed || this.silenceTimeoutMs <= 0) return;
 
     this.silenceTimer = setTimeout(() => {
-      if (this.closed || this.activeAbortController) return;
+      if (
+        this.closed ||
+        this.activeAbortController ||
+        this.agentSpeaking ||
+        this.clientSpeaking ||
+        this.mediaPlaying
+      ) {
+        return;
+      }
       this.silenceNudgedThisTurn = true;
       const char = CHARACTERS[this.activeExtension];
       const nudge =

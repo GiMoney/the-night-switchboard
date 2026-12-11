@@ -152,6 +152,13 @@ test("Full Conversation Relay WebSocket E2E: setup, tool calling, DTMF voice swi
     );
     assert.equal(configFrame.type, "config");
 
+    const hintsFrame = await collector.waitFor(
+      (f) => f.type === "hints",
+      "Clara STT recognition hints update",
+    );
+    assert.equal(hintsFrame.type, "hints");
+    assert.match(hintsFrame.hints, /Clara/);
+
     const claraGreeting = await collector.waitFor(
       (f) => f.type === "text" && f.last === true,
       "Clara greeting",
@@ -289,6 +296,98 @@ test("Full Conversation Relay WebSocket E2E: setup, tool calling, DTMF voice swi
     assert.ok((finalState.accusation?.score ?? 0) >= 80);
 
     ws2.close();
+  } finally {
+    await server.close();
+    store.close();
+  }
+});
+
+test("Voice-requested patch_extension preserves chronological transcript order and respects Twilio agentSpeaking events", async () => {
+  const store = new SwitchboardStore(":memory:");
+  const baseConfig = loadConfig({
+    PORT: "0",
+    LLM_PROVIDER: "mock",
+    TWILIO_VALIDATE_SIGNATURE: "false",
+    ALLOW_LOCAL_SIMULATOR: "true",
+  });
+  const server = createSwitchboardServer({
+    config: baseConfig,
+    store,
+    llm: new MockLlmAdapter(2),
+    silenceTimeoutMs: 120,
+  });
+
+  await new Promise<void>((resolve) => server.httpServer.listen(0, resolve));
+  const port = (server.httpServer.address() as AddressInfo).port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/conversation-relay`);
+  const collector = createFrameCollector(ws);
+
+  try {
+    await new Promise<void>((resolve) => ws.once("open", resolve));
+    const callerKey = "order_check_caller";
+    ws.send(
+      JSON.stringify({
+        type: "setup",
+        sessionId: "VX_ORDER_1",
+        accountSid: "AC_TEST",
+        callSid: "CA_ORDER_1",
+        from: callerKey,
+        to: "+15551947501",
+        connectionType: "initial",
+        customParameters: { callerKey, entryMode: "webrtc", startingExtension: "0" },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Welcome greeting should be recorded on initial setup even for real WebRTC/PSTN calls.
+    const initialState = store.getCase(callerKey)!;
+    assert.equal(initialState.transcript.length, 1);
+    assert.match(initialState.transcript[0].content, /Mabel speaking/);
+
+    // While Twilio reports agentSpeaking="on", silence watchdog must NOT fire.
+    ws.send(JSON.stringify({ type: "info", name: "agentSpeaking", value: "on" }));
+    await new Promise((r) => setTimeout(r, 180));
+    assert.equal(
+      collector.frames.some((f) => f.type === "text" && /still on the wire/i.test(f.token)),
+      false,
+    );
+
+    // Ask Mabel by voice to patch to 501 -> Mabel's transition line must appear BEFORE Sgt. Hale's greeting!
+    collector.clear();
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "Patch me to Sergeant Hale in room 501 please.",
+        lang: "en-US",
+        last: true,
+      }),
+    );
+    await collector.waitFor(
+      (f) => f.type === "text" && f.last === true && /Sergeant Hale/i.test(f.token),
+      "Sgt Hale greeting after voice patch",
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const turns = store.getCase(callerKey)!.transcript;
+    const mabelPatchIdx = turns.findIndex(
+      (t) => t.role === "assistant" && t.extension === "0" && /501/.test(t.content),
+    );
+    const haleGreetingIdx = turns.findIndex(
+      (t) => t.role === "assistant" && t.extension === "501" && /Sergeant Hale/.test(t.content),
+    );
+    assert.ok(mabelPatchIdx >= 0, "Expected Mabel transition turn in transcript");
+    assert.ok(haleGreetingIdx > mabelPatchIdx, "Expected Sgt. Hale greeting AFTER Mabel transition");
+
+    // Once Twilio reports agentSpeaking="off", silence watchdog fires after 120ms.
+    collector.clear();
+    ws.send(JSON.stringify({ type: "info", name: "agentSpeaking", value: "off" }));
+    const nudge = await collector.waitFor(
+      (f) => f.type === "text" && /still there/i.test(f.token),
+      "silence watchdog after agentSpeaking off",
+    );
+    assert.equal(nudge.type, "text");
+
+    ws.close();
   } finally {
     await server.close();
     store.close();

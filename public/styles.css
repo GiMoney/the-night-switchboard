@@ -762,3 +762,54 @@ h3 {
   border-color: var(--crimson) !important;
   color: #ffd0d0 !important;
 }
+
+.voice-activity {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 7px;
+  background: #0d1118;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.va-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #475266;
+  flex-shrink: 0;
+}
+
+.voice-activity.speaking {
+  border-color: rgba(255, 190, 79, 0.6);
+  color: var(--amber-glow);
+}
+
+.voice-activity.speaking .va-dot {
+  background: var(--amber-glow);
+  box-shadow: 0 0 8px var(--amber-glow);
+}
+
+.voice-activity.listening {
+  border-color: rgba(62, 201, 130, 0.6);
+  color: var(--emerald);
+}
+
+.voice-activity.listening .va-dot {
+  background: var(--emerald);
+  box-shadow: 0 0 8px var(--emerald);
+}
+
+.voice-activity.patching {
+  border-color: rgba(101, 178, 255, 0.6);
+  color: var(--sky);
+}
+
+.voice-activity.patching .va-dot {
+  background: var(--sky);
+  box-shadow: 0 0 8px var(--sky);
+}

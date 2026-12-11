@@ -13,7 +13,7 @@ export interface BuildTwimlOptions {
   clueHint?: string;
 }
 
-function buildWelcomeGreeting(options: BuildTwimlOptions): string {
+export function buildWelcomeGreeting(options: BuildTwimlOptions): string {
   const { caseState, entryMode, clueHint } = options;
   const ext = options.startingExtension ?? "0";
 

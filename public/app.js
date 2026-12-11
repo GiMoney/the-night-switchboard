@@ -31,6 +31,8 @@ const el = {
   callerSelect: document.getElementById("caller-select"),
   btnResetCase: document.getElementById("btn-reset-case"),
   activeLineBadge: document.getElementById("active-line-badge"),
+  voiceActivity: document.getElementById("voice-activity"),
+  vaLabel: document.getElementById("va-label"),
   extensionList: document.getElementById("extension-list"),
   btnWebRtcCall: document.getElementById("btn-webrtc-call"),
   btnWebRtcHangup: document.getElementById("btn-webrtc-hangup"),
@@ -249,6 +251,7 @@ function connectSse() {
     if (payload.type === "telemetry" && payload.event) {
       state.telemetry.unshift(payload.event);
       if (state.telemetry.length > 80) state.telemetry.pop();
+      updateVoiceActivityFromEvent(payload.event);
       renderTelemetry();
     }
 
@@ -275,6 +278,39 @@ function connectSse() {
       }
     }
   };
+}
+
+function setVoiceActivity(mode, label) {
+  if (!el.voiceActivity || !el.vaLabel) return;
+  el.voiceActivity.className = `voice-activity ${mode || ""}`.trim();
+  el.vaLabel.textContent = label;
+}
+
+function updateVoiceActivityFromEvent(evt) {
+  if (!evt) return;
+  if (evt.kind === "call_start") {
+    setVoiceActivity("speaking", `LIVE CALL CONNECTED · Ext ${evt.extension ?? "0"} (${evt.characterName ?? "Mabel"})`);
+    return;
+  }
+  if (evt.kind === "call_end") {
+    setVoiceActivity("", "LINE IDLE — Call ended (progress saved)");
+    return;
+  }
+  if (evt.kind === "voice_switch") {
+    setVoiceActivity("patching", `☎ PATCHING → Ext ${evt.extension} (${evt.characterName})…`);
+    return;
+  }
+  if (evt.kind === "twilio_info") {
+    if (evt.summary.includes("mediaPlaying: on")) {
+      setVoiceActivity("patching", "☎ RINGING SWITCHBOARD EXTENSION…");
+    } else if (evt.summary.includes("agentSpeaking: on")) {
+      setVoiceActivity("speaking", `🔊 CHARACTER SPEAKING · Ext ${evt.extension ?? "0"}`);
+    } else if (evt.summary.includes("clientSpeaking: on")) {
+      setVoiceActivity("listening", "🎙 CALLER SPEAKING…");
+    } else if (evt.summary.includes("agentSpeaking: off") || evt.summary.includes("clientSpeaking: off")) {
+      setVoiceActivity("listening", `🎙 LISTENING ON EXT ${evt.extension ?? "0"}`);
+    }
+  }
 }
 
 function renderAll() {
