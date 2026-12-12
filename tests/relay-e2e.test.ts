@@ -36,7 +36,7 @@ async function waitFor(
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door -> Vance hijack -> French airlock -> escape", async () => {
+test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door -> Vance hijack -> IRIS voiceprint -> escape", async () => {
   const store = new DeadSignalStore(":memory:");
   const config = loadConfig({
     PORT: "0",
@@ -103,7 +103,7 @@ test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door 
     const wrongWire = state0.activeMission.stage1.temptedWrongWire;
     const rightWire = state0.activeMission.stage1.correctWire;
     const expectedDoorCode = state0.activeMission.stage2.expectedCode;
-    const frenchPassphrase = state0.activeMission.stage3.passphrase;
+    const overrideCallsign = state0.activeMission.stage3.callsign;
 
     // 2. Barge-in interrupt before touching wrong wire -> earns Barge-In Save!
     ws.send(
@@ -198,29 +198,31 @@ test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door 
       ),
     );
 
-    // 6. Smash '*' DTMF jammer -> live fr-FR language swap to Colette!
+    // 6. Smash '*' DTMF jammer -> live voice swap to IRIS Security Core (en-US)!
     ws.send(JSON.stringify({ type: "dtmf", digit: "*" }));
     await waitFor(
-      () => store.getOperator("operator_e2e")?.activeMission.stage === "stage3_airlock",
+      () => store.getOperator("operator_e2e")?.activeMission.stage === "stage3_override",
       3000,
-      "stage3_airlock French swap",
+      "stage3_override IRIS voice swap",
     );
-    assert.equal(store.getOperator("operator_e2e")!.activeMission.activeSpeaker, "colette");
-    assert.equal(store.getOperator("operator_e2e")!.activeMission.activeLanguage, "fr-FR");
+    assert.equal(store.getOperator("operator_e2e")!.activeMission.activeSpeaker, "iris");
+    assert.equal(store.getOperator("operator_e2e")!.activeMission.activeLanguage, "en-US");
     assert.ok(
       received.some(
         (m) =>
           m.type === "config" &&
-          (m.session as { ttsLanguage?: string } | undefined)?.ttsLanguage === "fr-FR",
+          String((m.language as { voice?: string } | undefined)?.voice || "").includes(
+            "O31r762Gb3WFygrEOGh0",
+          ),
       ),
     );
 
-    // 7. Speak French override word -> airlock-open SFX + back to Maya en-US + ESCAPED!
+    // 7. Speak English two-word override callsign -> airlock-open SFX + back to Maya + ESCAPED!
     ws.send(
       JSON.stringify({
         type: "prompt",
-        voicePrompt: frenchPassphrase,
-        lang: "fr-FR",
+        voicePrompt: overrideCallsign,
+        lang: "en-US",
         last: true,
       }),
     );

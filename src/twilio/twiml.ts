@@ -20,8 +20,8 @@ export interface BuildTwimlOptions {
 
 /**
  * Generates <Response><Connect><ConversationRelay> TwiML with Twilio's 2026 GA
- * attributes and all 3 voice-actor languages (en-US, en-GB, fr-FR) pre-declared
- * so mid-call voice/language swaps work seamlessly with zero Error 64106.
+ * attributes and pre-declared en-US / en-GB languages so mid-call
+ * voice/accent swaps work seamlessly with zero Error 64106.
  */
 export function buildConversationRelayTwiml(options: BuildTwimlOptions): string {
   const { config, callerKey, operator, mission, entryMode } = options;
@@ -48,7 +48,7 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     ttsLanguage: "en-US",
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
-    transcriptionLanguage: "multi",
+    transcriptionLanguage: "en-US",
     dtmfDetection: true,
     interruptible: "any",
     interruptSensitivity: "medium",
@@ -70,8 +70,8 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     relayAttrs as unknown as Parameters<typeof connect.conversationRelay>[0],
   );
 
-  // Pre-declare all 3 mission languages so mid-call switches to Director Vance (en-GB)
-  // and Colette's French Schneider Airlock (fr-FR) never trigger Twilio error 64106.
+  // Pre-declare en-US (Survivor + IRIS) and en-GB (Director Vance) so mid-call
+  // voice/accent swaps work instantly with zero Twilio error 64106.
   relay.language({
     code: "en-US",
     ttsProvider: config.voices.provider,
@@ -83,13 +83,6 @@ export function buildConversationRelayTwiml(options: BuildTwimlOptions): string 
     code: "en-GB",
     ttsProvider: config.voices.provider,
     voice: config.voices.bySpeaker.vance,
-    transcriptionProvider: "Deepgram",
-    speechModel: "nova-3-general",
-  });
-  relay.language({
-    code: "fr-FR",
-    ttsProvider: config.voices.provider,
-    voice: config.voices.bySpeaker.colette,
     transcriptionProvider: "Deepgram",
     speechModel: "nova-3-general",
   });

@@ -11,7 +11,7 @@ import {
 import { buildConversationRelayTwiml } from "../src/twilio/twiml.js";
 import type { OperatorState } from "../src/types/game.js";
 
-test("buildConversationRelayTwiml renders 2026 GA attributes and 3 pre-declared languages", () => {
+test("buildConversationRelayTwiml renders 2026 GA attributes and pre-declared en-US/en-GB languages", () => {
   const config = loadConfig({
     PUBLIC_BASE_URL: "https://dead-signal.example.com",
     TTS_PROVIDER: "ElevenLabs",
@@ -44,15 +44,13 @@ test("buildConversationRelayTwiml renders 2026 GA attributes and 3 pre-declared 
   assert.match(xml, /ttsProvider="ElevenLabs"/);
   assert.match(xml, /dmWfLQZJq7wNPv9WmtiM-v4/);
   assert.match(xml, /goT3UYdM9bhm0n2lmKQx-v4/);
-  assert.match(xml, /O31r762Gb3WFygrEOGh0-v4/);
   assert.match(xml, /speechModel="nova-3-general"/);
-  assert.match(xml, /transcriptionLanguage="multi"/);
+  assert.match(xml, /transcriptionLanguage="en-US"/);
   assert.match(xml, /interruptSensitivity="medium"/);
   assert.match(xml, /applicationReconnect="true"/);
   assert.match(xml, /events="config-updated speaker-events"/);
   assert.match(xml, /<Language[^>]*code="en-US"/);
   assert.match(xml, /<Language[^>]*code="en-GB"/);
-  assert.match(xml, /<Language[^>]*code="fr-FR"/);
   assert.match(xml, /<Parameter name="scenarioId" value="meridian"/);
 });
 

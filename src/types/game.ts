@@ -1,6 +1,6 @@
 export type ScenarioId = "meridian" | "metro" | "beacon";
 
-export type SpeakerId = "maya" | "devon" | "hale" | "vance" | "colette";
+export type SpeakerId = "maya" | "devon" | "hale" | "vance" | "iris";
 
 export type WireColor = "red" | "cobalt" | "amber";
 
@@ -10,13 +10,13 @@ export type MissionStage =
   | "stage1_breaker"
   | "stage2_door"
   | "stage2_hijack"
-  | "stage3_airlock"
+  | "stage3_override"
   | "escaped"
   | "failed";
 
 export type TtsProviderName = "ElevenLabs" | "Google";
 
-export type SupportedLanguageCode = "en-US" | "en-GB" | "fr-FR";
+export type SupportedLanguageCode = "en-US" | "en-GB";
 
 export type EntryMode = "inbound" | "webrtc" | "outbound-callback" | "simulator";
 
@@ -66,10 +66,10 @@ export interface Stage2DoorPuzzle {
   attempts: number;
 }
 
-export interface Stage3AirlockPuzzle {
-  passphrase: string; // e.g. "OUVRIR"
-  phonetic: string; // e.g. "oo-VREER"
-  meaning: string; // e.g. "OPEN"
+export interface Stage3OverridePuzzle {
+  callsign: string; // e.g. "OVERRIDE PHOENIX"
+  keyword: string; // e.g. "PHOENIX"
+  clearanceCode: string; // e.g. "ALPHA-7"
   acceptedVariants: string[];
   backupDtmf: string; // "*9#"
   hijackJammed: boolean;
@@ -93,7 +93,7 @@ export interface ActiveMission {
   bargeInSaves: number;
   stage1: Stage1BreakerPuzzle;
   stage2: Stage2DoorPuzzle;
-  stage3: Stage3AirlockPuzzle;
+  stage3: Stage3OverridePuzzle;
   rank: "S" | "A" | "B" | "F" | null;
   remainingSecAtEnd: number | null;
 }

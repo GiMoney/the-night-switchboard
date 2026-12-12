@@ -47,16 +47,16 @@ const TOOL_MAP: Record<string, ToolDefinition> = {
       },
     },
   },
-  verify_airlock_phrase: {
-    name: "verify_airlock_phrase",
+  verify_override_callsign: {
+    name: "verify_override_callsign",
     description:
-      "Verify the French voiceprint passphrase spoken by the Operator to unseal the Schneider Auxiliary Airlock.",
+      "Verify the two-word English emergency override callsign spoken by the Operator to release the outer escape hatch.",
     inputSchema: {
       type: "object",
       properties: {
         phrase: {
           type: "string",
-          description: "The French word or phrase spoken by the Operator.",
+          description: "The override callsign or keyword spoken by the Operator.",
         },
       },
       required: ["phrase"],
@@ -90,8 +90,8 @@ export function getToolsForStage(stage: MissionStage): ToolDefinition[] {
       return [TOOL_MAP.submit_door_code, TOOL_MAP.end_call];
     case "stage2_hijack":
       return [TOOL_MAP.reroute_signal, TOOL_MAP.end_call];
-    case "stage3_airlock":
-      return [TOOL_MAP.verify_airlock_phrase, TOOL_MAP.end_call];
+    case "stage3_override":
+      return [TOOL_MAP.verify_override_callsign, TOOL_MAP.end_call];
     default:
       return [TOOL_MAP.end_call];
   }

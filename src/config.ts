@@ -54,7 +54,7 @@ const DEFAULT_ELEVENLABS_VOICES: Record<SpeakerId, string> = {
   devon: "vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85", // Finn — Young, fast-talking natural US male
   hale: "HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85", // Chuck Miller — Deep, raspy weathered gravel
   vance: "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", // Edward — Dark, velvety British villain (en-GB)
-  colette: "O31r762Gb3WFygrEOGh0-v4-0.48_0.85", // Victoire — Captivating Parisian female (fr-FR)
+  iris: "O31r762Gb3WFygrEOGh0-v4-0.55_0.85", // Victoire — Sleek, calm Facility Security Core AI (en-US)
 };
 
 /** Verified Google Chirp3-HD fallback preset if TTS_PROVIDER=Google. */
@@ -63,7 +63,7 @@ const DEFAULT_GOOGLE_VOICES: Record<SpeakerId, string> = {
   devon: "en-US-Journey-D",
   hale: "en-US-Chirp3-HD-Fenrir",
   vance: "en-GB-Chirp3-HD-Charon",
-  colette: "fr-FR-Chirp3-HD-Aoede",
+  iris: "en-US-Chirp3-HD-Leda",
 };
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
@@ -143,7 +143,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         devon: env.VOICE_DEVON?.trim() || defaults.devon,
         hale: env.VOICE_HALE?.trim() || defaults.hale,
         vance: env.VOICE_VANCE?.trim() || defaults.vance,
-        colette: env.VOICE_COLETTE?.trim() || defaults.colette,
+        iris: env.VOICE_IRIS?.trim() || defaults.iris,
       },
     },
     validateTwilioSignature: parseBool(

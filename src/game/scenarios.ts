@@ -104,26 +104,26 @@ export const VOICE_CAST: Record<SpeakerId, VoiceCastProfile> = {
       "switch",
     ],
   },
-  colette: {
-    speakerId: "colette",
-    name: "Colette · Schneider Airlock",
-    role: "French Auxiliary Voiceprint Lock",
-    actorLabel: "Victoire · Parisian Female (FR)",
-    vibe: "Crisp, captivating Parisian French security voice — live fr-FR language swap",
-    ttsLanguage: "fr-FR",
+  iris: {
+    speakerId: "iris",
+    name: "IRIS · Security Core",
+    role: "Facility Emergency Voiceprint AI",
+    actorLabel: "Victoire · Sleek AI Core (US)",
+    vibe: "Calm, poised, sci-fi security voiceprint terminal — locks out Vance & verifies your English callsign",
+    ttsLanguage: "en-US",
     previewUrl:
       "https://storage.googleapis.com/eleven-public-prod/database/user/UMAtc72ZCsR2xF9pysvKgXPfjYE3/voices/O31r762Gb3WFygrEOGh0/x79aDNW4Q3qgJKq1svTL.mp3",
     speechHints: [
-      "ouvrir",
-      "lumière",
-      "lumiere",
-      "liberté",
-      "liberte",
-      "sécurité",
-      "securite",
-      "open",
-      "light",
       "override",
+      "phoenix",
+      "valkyrie",
+      "titan",
+      "mercury",
+      "horizon",
+      "atlas",
+      "release",
+      "hatch",
+      "airlock",
     ],
   },
 };
@@ -139,13 +139,13 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
     survivorName: "Maya Chen",
     survivorRole: "Field Archivist",
     shortPitch:
-      "Trapped in an underground vault with Halon gas counting down. Guide Maya through the breaker, blast door, and French airlock.",
+      "Trapped in an underground vault with Halon gas counting down. Guide Maya through the breaker, blast door, and IRIS security override.",
     stage1Context:
       "You're crouched by the rusted emergency junction box under flickering red strobes. You can smell ozone and the Halon vents just hissed awake.",
     stage2Context:
       "Auxiliary lights slammed back on and the heavy steel blast door keypad just woke up. There's a stamped metal plate bolted beside the hinges.",
     stage3Context:
-      "You slipped through the blast door into the narrow French-built Schneider airlock corridor. The outer hatch won't budge without the French voiceprint word.",
+      "You slipped through the blast door into the narrow outer airlock corridor. The IRIS security core won't pop the exit hatch without the Operator's voiceprint callsign.",
     personaPrompt: `You are MAYA CHEN, a 28-year-old field archivist locked inside Sub-Level 4 of the Meridian Archive during an automated Halon fire-suppression lockdown.
 VOICE & ACTING STYLE (think Firewatch / The Last of Us):
 - You sound 100% human: breathless, sharp, slightly wry dark humor to stop yourself panicking, deeply grateful someone answered the emergency relay.
@@ -168,7 +168,7 @@ VOICE & ACTING STYLE (think Firewatch / The Last of Us):
     stage2Context:
       "The third rail dropped dead—thank god! You splashed forward to the emergency tunnel bulkhead door. The keypad is blinking next to a stamped brass sector plate.",
     stage3Context:
-      "You squeezed past the bulkhead into the dry French-engineered Alstom maintenance shaft. The exit hatch demands a French voiceprint phrase.",
+      "You squeezed past the bulkhead into the dry maintenance shaft. The IRIS security panel demands the Operator's emergency voiceprint callsign.",
     personaPrompt: `You are DEVON BROOKS, a 26-year-old transit electrician trapped inside a stalled subway car in Tunnel 7 as river water floods the tracks.
 VOICE & ACTING STYLE:
 - Fast-talking, warm, slightly wisecracking under adrenaline, deeply human — talks like a real person on a shaky emergency phone, NOT a robot.
@@ -191,7 +191,7 @@ VOICE & ACTING STYLE:
     stage2Context:
       "Surge diverted and the emergency generator kicked in! You're at the armored storm-hatch lock, squinting at the stamped sector plate through the smoke.",
     stage3Context:
-      "You climbed down to the French-manufactured helipad airlock hatch. The voiceprint panel is asking for the French clearance word.",
+      "You climbed down to the helipad exit hatch. The IRIS voiceprint core is asking for the Operator's emergency override callsign.",
     personaPrompt: `You are CHIEF ROY HALE, a 56-year-old veteran offshore radio engineer sealed inside Blackrock Storm Beacon during a Category-4 hurricane.
 VOICE & ACTING STYLE:
 - Gravelly, stoic, dry grit with real urgency creeping through — respects competence, hates panicking, deeply human.

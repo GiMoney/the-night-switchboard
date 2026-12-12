@@ -22,14 +22,14 @@ Every single Twilio Conversation Relay primitive is core gameplay, not a tech de
 |---|---|---|
 | **Stage 1 · Breaker Box** | Maya / Devon / Chief Hale reads the live voltage meter and panics—reaching for the **wrong wire** mid-sentence. **Yell to interrupt them** before they touch it, then read the safe color from your schematic table. | **Sub-second barge-in `interrupt`** (awards a **Barge-In Save** bonus!) + **ElevenLabs v4** expressive audio cues (`[panting]`, `[gasp]`, `[whispering]`) + **Deepgram `nova-3-general`** + synthesized `/audio/power-up.wav` & `/audio/spark-error.wav` (`play`). |
 | **Stage 2 · Blast Door Cipher** | Survivor reads the **Sector Letter (A/B/C)** and **3 stamped digits**. Transform the digits using your manual and punch **`CODE + #`** on your keypad (or speak it aloud). | **Real-time `dtmf` keypad decoding** + server-side deterministic physics (zero LLM hallucination) + booming hydraulic `/audio/blast-door.wav` (`play`). |
-| **Stage 2.5 · Signal Hijack** | The instant the blast door opens, **Director Alistair Vance** (chilling British villain) hijacks the live phone call! Smash **`*`** on your keypad (or shout *"Jam signal!"*) to break his carrier. | **Live mid-call `config` voice & language swap** (`en-US` → **`en-GB`**, Edward villain actor) + `/audio/hijack-static.wav` (`play`) + instant `*` DTMF countermeasure. |
-| **Stage 3 · French Airlock** | Jamming Vance routes you to **Colette**, the Parisian French voiceprint lock on the Schneider Auxiliary Airlock. Speak the procedural French passphrase from your terminal (e.g. **`OUVRIR`** / **`LUMIÈRE`**) — or dial **`*9#`** backup — to pop the airlock and switch back to the survivor celebrating outside! | **Live multilingual `fr-FR` `config` swap** (Victoire Parisian actor + Deepgram `multi` hints) → `/audio/airlock-open.wav` → live swap back to survivor **`en-US`** + persistent **SQLite cross-call Operator Record & Leaderboard**. |
+| **Stage 2.5 · Signal Hijack** | The instant the blast door opens, **Director Alistair Vance** (chilling British villain) hijacks the live phone call! Smash **`*`** on your keypad (or shout *"Jam signal!"*) to lock him out. | **Live mid-call `config` voice & accent swap** (`en-US` → **`en-GB`**, Edward villain actor) + `/audio/hijack-static.wav` (`play`) + instant `*` DTMF countermeasure. |
+| **Stage 3 · IRIS Security Core** | Jamming Vance connects you to **IRIS**, the sleek Facility Security Core AI. Read the glowing 2-word procedural English callsign from your terminal (e.g. **`OVERRIDE PHOENIX`** / **`OVERRIDE TITAN`**) — or dial **`*9#`** backup — to pop the outer escape hatch and switch back to the survivor celebrating outside! | **Live 3-actor `config` voice swap** (`en-GB` Vance → `en-US` IRIS Security Core → `en-US` Survivor) + Deepgram `en-US` live `hints` + `/audio/airlock-open.wav` + persistent **SQLite cross-call Operator Record & Leaderboard**. |
 
 ---
 
 ## 3 Procedural Playable Sectors (Infinite Replayability)
 
-Every single call generates a fresh randomized **Mission Seed** (different voltage/wire rule, different 3-digit door plate + Sector cipher, and different French override passphrase), plus remembers your **Operator Rescue Count, Streak, and Best Time Left** across calls:
+Every single call generates a fresh randomized **Mission Seed** (different voltage/wire rule, different 3-digit door plate + Sector cipher, and different 2-word override callsign), plus remembers your **Operator Rescue Count, Streak, and Best Time Left** across calls:
 
 1. **SECTOR 04 · Meridian Archive Vault** — **Maya Chen** (*Emma*, wry/gritty hero) trapped during a Halon oxygen purge.
 2. **TUNNEL 07 · Flooded Metro Line 7** — **Devon Brooks** (*Finn*, fast-talking electrician) trapped in a stalled subway car as river water rises.
@@ -47,13 +47,14 @@ All 5 characters use verified `isHighQuality: true` actors from Twilio's officia
 | **Devon Brooks** | `en-US` | `vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85` (Finn) | Tunnel 07 Transit Electrician |
 | **Chief Roy Hale** | `en-US` | `HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85` (Chuck) | Tower 09 Veteran Engineer |
 | **Director Alistair Vance** | `en-GB` | `goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85` (Edward) | Mid-Call Containment Hijacker |
-| **Colette · Schneider Airlock** | `fr-FR` | `O31r762Gb3WFygrEOGh0-v4-0.48_0.85` (Victoire) | Parisian French Voiceprint Lock |
+| **IRIS · Security Core** | `en-US` | `O31r762Gb3WFygrEOGh0-v4-0.55_0.85` (Victoire) | Facility Voiceprint Security AI |
 
 ---
 
 ## Architecture Highlights
 
-- **Twilio Conversation Relay (2026 GA):** `ElevenLabs v4`, `Deepgram nova-3-general` (`transcriptionLanguage="multi"`), `dtmfDetection`, `interruptSensitivity="medium"`, `turnDetection`, `turnMinSilence=480`, `echoPromptFiltering`, `ignoreBackchannel`, `applicationReconnect="true"`, `events="config-updated speaker-events"`, and 3 pre-declared `<Language>` blocks (`en-US`, `en-GB`, `fr-FR`).
+- **Twilio Conversation Relay (2026 GA):** `ElevenLabs v4`, `Deepgram nova-3-general` (`transcriptionLanguage="en-US"` + live per-actor `hints`), `dtmfDetection`, `interruptSensitivity="medium"`, `turnDetection`, `turnMinSilence=480`, `echoPromptFiltering`, `ignoreBackchannel`, `applicationReconnect="true"`, `events="config-updated speaker-events"`, and pre-declared `<Language>` blocks (`en-US`, `en-GB`).
+- **Guided Spotlight UI:** Built-in 30-second briefing + live **"DO THIS NOW" Objective Bar** + dynamic glowing spotlights that automatically highlight the exact schematic row, Sector cipher, DTMF key, or callsign card needed at every moment while softly dimming inactive panels.
 - **Real-Time Streaming Token Sanitizer (`src/llm/tokenSanitizer.ts`):** Strips reasoning tags (`<think>...</think>`), malformed XML, and markdown on the fly while preserving ElevenLabs v4 bracket cues (`[panting]`, `[whispering]`, `[gasp]`, `[slow, low voice]`), eliminating TTS Error `64112`.
 - **6 Pure-TypeScript Synthesized Phone SFX (`src/audio/synthWav.ts`):** 100% original, copyright-free 16-bit PCM WAV effects tuned for telephony clarity (`/audio/incoming-ring.wav`, `/audio/power-up.wav`, `/audio/spark-error.wav`, `/audio/blast-door.wav`, `/audio/hijack-static.wav`, `/audio/airlock-open.wav`).
 - **Multi-Provider Streaming LLM Pool (`src/llm/`):** First-class Groq (`qwen/qwen3.8-27b` with automatic 429 fallback across `openai/gpt-oss-20b` & `120b`), Anthropic, OpenAI, Gemini, and a zero-key deterministic Mock engine.

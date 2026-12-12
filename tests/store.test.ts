@@ -4,12 +4,12 @@ import {
   computeExpectedDoorCode,
   extractSpokenThreeDigitCode,
   generateMission,
-  matchesFrenchPassphrase,
+  matchesOverrideCallsign,
   normalizeWireColor,
 } from "../src/game/missionEngine.js";
 import { DeadSignalStore } from "../src/storage/store.js";
 
-test("missionEngine computes exact Sector A/B/C ciphers and accent-forgiving French matches", () => {
+test("missionEngine computes exact Sector A/B/C ciphers and English override callsign matches", () => {
   assert.equal(computeExpectedDoorCode("479", "A"), "580");
   assert.equal(computeExpectedDoorCode("268", "B"), "862");
   assert.equal(computeExpectedDoorCode("851", "C"), "051");
@@ -22,12 +22,9 @@ test("missionEngine computes exact Sector A/B/C ciphers and accent-forgiving Fre
   assert.equal(extractSpokenThreeDigitCode("code is 9-0-4"), "904");
 
   const mission = generateMission("meridian", { seed: "MER-1234" });
-  assert.equal(matchesFrenchPassphrase(mission.stage3.passphrase, mission.stage3), true);
-  assert.equal(
-    matchesFrenchPassphrase(`say ${mission.stage3.acceptedVariants[0]} now`, mission.stage3),
-    true,
-  );
-  assert.equal(matchesFrenchPassphrase("banana", mission.stage3), false);
+  assert.equal(matchesOverrideCallsign(mission.stage3.callsign, mission.stage3), true);
+  assert.equal(matchesOverrideCallsign(mission.stage3.keyword, mission.stage3), true);
+  assert.equal(matchesOverrideCallsign("banana", mission.stage3), false);
 });
 
 test("DeadSignalStore persists operator rescues, leaderboard, reconnect snapshots, and outbound limits", () => {

@@ -13,9 +13,9 @@
 ┌───────────────────────────────────────────────────┐      │
 │  TWILIO PROGRAMMABLE VOICE + CONVERSATION RELAY   │      │
 │  • POST /twiml  (X-Twilio-Signature verified)     │      │
-│  • Deepgram nova-3-general (multi + live hints)   │      │
-│  • ElevenLabs v4 (3 pre-declared <Language>:      │      │
-│      en-US survivor · en-GB Vance · fr-FR Colette)│      │
+│  • Deepgram nova-3-general (en-US + live hints)   │      │
+│  • ElevenLabs v4 (pre-declared <Language>:        │      │
+│      en-US survivor/IRIS · en-GB Director Vance)  │      │
 │  • Speaker events (agentSpeaking/clientSpeaking/  │      │
 │    mediaPlaying) + applicationReconnect="true"    │      │
 └───────────────────────────────┬───────────────────┘      │
@@ -27,7 +27,7 @@
 │                                                                            │
 │  1. ConversationRelaySession (src/twilio/relaySession.ts)                  │
 │     • Deterministic stage state machine:                                   │
-│       stage1_breaker → stage2_door → stage2_hijack → stage3_airlock →      │
+│       stage1_breaker → stage2_door → stage2_hijack → stage3_override →     │
 │       escaped | failed                                                     │
 │     • Real-time barge-in detection → Barge-In Save bonus                   │
 │     • Instant <5ms DTMF code validation (583#, * jammer, *9# backup)       │
@@ -36,8 +36,8 @@
 │     • StreamingTokenSanitizer (strips <think>/XML, keeps ElevenLabs cues)  │
 │                                                                            │
 │  2. Procedural Mission Engine (src/game/missionEngine.ts)                  │
-│     • Randomizes voltage/wire rule, 3-digit Sector A/B/C cipher, & French  │
-│       passphrase per call; enforces server-side truth (no LLM hallucination)│
+│     • Randomizes voltage/wire rule, 3-digit Sector A/B/C cipher, & IRIS    │
+│       override callsign per call; enforces server-side truth               │
 │                                                                            │
 │  3. Streaming LLM Adapter Pool (src/llm/)                                  │
 │     • Stage-scoped tool schemas (1–2 tools per stage for fast inference)   │
@@ -52,13 +52,13 @@
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Mid-Call Voice & Language Switch Sequence
+## Mid-Call Voice & Accent Switch Sequence
 
-1. **TwiML Bootstrap (`/twiml`):** Declares all 3 target `<Language>` elements (`en-US`, `en-GB`, `fr-FR`) up front so Twilio never raises Error `64106` during live switches.
+1. **TwiML Bootstrap (`/twiml`):** Declares `en-US` and `en-GB` `<Language>` elements up front so Twilio never raises Error `64106` during live switches.
 2. **Stage 1 → Stage 2:** Server validates wire cut → sends `{"type": "play", "source": ".../audio/power-up.wav", "interruptible": false}` → Survivor reads out Sector + 3 stamped digits.
 3. **Stage 2 → Stage 2.5 (Hijack):** Caller punches transformed 3-digit DTMF code + `#` → server validates deterministically → plays `/audio/blast-door.wav` + `/audio/hijack-static.wav` → sends live `{"type": "config", "language": {"code": "en-GB", "voice": "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", ...}, "session": {"ttsLanguage": "en-GB", ...}}` + `hints` → Director Alistair Vance speaks immediately on the same unbroken call.
-4. **Stage 2.5 → Stage 3 (French Airlock):** Caller smashes `*` on keypad (or says *"jam signal"*) → plays `/audio/hijack-static.wav` → sends live `config` swap to `fr-FR` (`O31r762Gb3WFygrEOGh0-v4-0.48_0.85`) → Colette speaks Parisian French.
-5. **Stage 3 → Escape:** Caller speaks the French override word (matched accent-forgivingly against `OUVRIR` / `LUMIÈRE` / `LIBERTÉ` / `SÉCURITÉ`, or dials `*9#`) → Colette confirms in French → plays `/audio/airlock-open.wav` → swaps `config` back to Survivor (`en-US`) → Survivor celebrates with exact seconds remaining and Rank (`S`/`A`/`B`).
+4. **Stage 2.5 → Stage 3 (IRIS Security Core):** Caller smashes `*` on keypad (or says *"jam signal"*) → plays `/audio/hijack-static.wav` → sends live `config` swap to **IRIS Security Core** (`en-US`, `O31r762Gb3WFygrEOGh0-v4-0.55_0.85`).
+5. **Stage 3 → Escape:** Caller speaks the glowing two-word English override callsign (`OVERRIDE PHOENIX`, `OVERRIDE VALKYRIE`, `OVERRIDE TITAN`, `OVERRIDE MERCURY`, `OVERRIDE HORIZON`, or `OVERRIDE ATLAS` — or dials `*9#`) → IRIS verifies voiceprint → plays `/audio/airlock-open.wav` → swaps `config` back to Survivor (`en-US`) → Survivor celebrates with exact seconds remaining and Rank (`S`/`A`/`B`).
 
 ## Reliability & Latency Engineering
 

@@ -5,7 +5,7 @@ import type {
   ScenarioId,
   Stage1BreakerPuzzle,
   Stage2DoorPuzzle,
-  Stage3AirlockPuzzle,
+  Stage3OverridePuzzle,
   WireColor,
 } from "../types/game.js";
 import { SCENARIOS } from "./scenarios.js";
@@ -89,70 +89,49 @@ export const CIPHER_RULES: CipherRuleSpec[] = [
   },
 ];
 
-interface FrenchPassphraseSpec {
-  passphrase: string;
-  phonetic: string;
-  meaning: string;
+interface OverrideCallsignSpec {
+  callsign: string;
+  keyword: string;
+  clearanceCode: string;
   acceptedVariants: string[];
 }
 
-export const FRENCH_PASSPHRASES: FrenchPassphraseSpec[] = [
+export const OVERRIDE_CALLSIGNS: OverrideCallsignSpec[] = [
   {
-    passphrase: "OUVRIR",
-    phonetic: "oo-VREER",
-    meaning: "OPEN",
-    acceptedVariants: [
-      "ouvrir",
-      "ouvre",
-      "oovreer",
-      "oovrir",
-      "over here",
-      "over",
-      "ovrir",
-      "uvrir",
-      "open",
-    ],
+    callsign: "OVERRIDE PHOENIX",
+    keyword: "PHOENIX",
+    clearanceCode: "LEVEL-4 · FIREWALL",
+    acceptedVariants: ["phoenix", "fenix", "override phoenix", "override fenix"],
   },
   {
-    passphrase: "LUMIÈRE",
-    phonetic: "loo-MYAIR",
-    meaning: "LIGHT",
-    acceptedVariants: [
-      "lumière",
-      "lumiere",
-      "lumier",
-      "loomier",
-      "loomyair",
-      "lumia",
-      "premier",
-      "light",
-    ],
+    callsign: "OVERRIDE VALKYRIE",
+    keyword: "VALKYRIE",
+    clearanceCode: "LEVEL-4 · AIRLOCK",
+    acceptedVariants: ["valkyrie", "valkery", "valkyria", "override valkyrie"],
   },
   {
-    passphrase: "LIBERTÉ",
-    phonetic: "lee-bair-TAY",
-    meaning: "FREEDOM",
-    acceptedVariants: [
-      "liberté",
-      "liberte",
-      "liberty",
-      "leebertay",
-      "liberta",
-      "freedom",
-    ],
+    callsign: "OVERRIDE TITAN",
+    keyword: "TITAN",
+    clearanceCode: "LEVEL-4 · BULKHEAD",
+    acceptedVariants: ["titan", "tighten", "override titan"],
   },
   {
-    passphrase: "SÉCURITÉ",
-    phonetic: "say-kyoo-ree-TAY",
-    meaning: "SECURITY",
-    acceptedVariants: [
-      "sécurité",
-      "securite",
-      "security",
-      "securita",
-      "securitay",
-      "safe",
-    ],
+    callsign: "OVERRIDE MERCURY",
+    keyword: "MERCURY",
+    clearanceCode: "LEVEL-4 · THERMAL",
+    acceptedVariants: ["mercury", "override mercury"],
+  },
+  {
+    callsign: "OVERRIDE HORIZON",
+    keyword: "HORIZON",
+    clearanceCode: "LEVEL-4 · RELAY",
+    acceptedVariants: ["horizon", "override horizon"],
+  },
+  {
+    callsign: "OVERRIDE ATLAS",
+    keyword: "ATLAS",
+    clearanceCode: "LEVEL-4 · VAULT",
+    acceptedVariants: ["atlas", "override atlas"],
   },
 ];
 
@@ -209,7 +188,7 @@ export function generateMission(
   const sector = pickRandom<CipherSector>(["A", "B", "C"], rng);
   const stampedDigits = generateStampedDigits(rng);
   const expectedCode = computeExpectedDoorCode(stampedDigits, sector);
-  const french = pickRandom(FRENCH_PASSPHRASES, rng);
+  const overrideSpec = pickRandom(OVERRIDE_CALLSIGNS, rng);
 
   const stage1: Stage1BreakerPuzzle = {
     voltage: breakerRule.voltage,
@@ -230,11 +209,11 @@ export function generateMission(
     attempts: 0,
   };
 
-  const stage3: Stage3AirlockPuzzle = {
-    passphrase: french.passphrase,
-    phonetic: french.phonetic,
-    meaning: french.meaning,
-    acceptedVariants: french.acceptedVariants,
+  const stage3: Stage3OverridePuzzle = {
+    callsign: overrideSpec.callsign,
+    keyword: overrideSpec.keyword,
+    clearanceCode: overrideSpec.clearanceCode,
+    acceptedVariants: overrideSpec.acceptedVariants,
     backupDtmf: "*9#",
     hijackJammed: false,
     solved: false,
@@ -291,32 +270,22 @@ export function normalizeWireColor(raw: string): WireColor | null {
   return null;
 }
 
-export function matchesFrenchPassphrase(
+export function matchesOverrideCallsign(
   spokenText: string,
-  stage3: Stage3AirlockPuzzle,
+  stage3: Stage3OverridePuzzle,
 ): boolean {
   const normalized = spokenText
     .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
   if (!normalized) return false;
-  const canonical = stage3.passphrase
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-
-  if (normalized.includes(canonical)) return true;
-  return stage3.acceptedVariants.some((variant) => {
-    const cleanVariant = variant
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
-    return normalized.includes(cleanVariant);
-  });
+  if (normalized.includes(stage3.keyword.toLowerCase())) return true;
+  if (normalized.includes(stage3.callsign.toLowerCase())) return true;
+  return stage3.acceptedVariants.some((variant) =>
+    normalized.includes(variant.toLowerCase()),
+  );
 }
 
 export function extractSpokenThreeDigitCode(spokenText: string): string | null {

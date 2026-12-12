@@ -1,7 +1,7 @@
 {
   "name": "the-night-switchboard",
   "version": "2.0.0",
-  "description": "DEAD SIGNAL — An asymmetric co-op phone thriller (Firewatch × Keep Talking and Nobody Explodes) powered by Twilio Conversation Relay, ElevenLabs v4 voice acting, barge-in survival interrupts, tactile DTMF keypad puzzles, live en-GB/fr-FR mid-call voice switching, and procedural missions.",
+  "description": "DEAD SIGNAL — An asymmetric co-op phone thriller (Firewatch × Keep Talking and Nobody Explodes) powered by Twilio Conversation Relay, ElevenLabs v4 voice acting, barge-in survival interrupts, tactile DTMF keypad puzzles, live mid-call multi-actor voice switching, and procedural missions.",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {

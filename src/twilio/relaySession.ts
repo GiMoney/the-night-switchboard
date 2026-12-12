@@ -6,7 +6,7 @@ import {
   computeEscapeRank,
   extractSpokenThreeDigitCode,
   getRemainingSeconds,
-  matchesFrenchPassphrase,
+  matchesOverrideCallsign,
   MISTAKE_PENALTY_SEC,
   normalizeWireColor,
   spellDigitsNaturally,
@@ -349,10 +349,10 @@ export class ConversationRelaySession {
     });
     this.eventBus.emitOperatorState(state);
 
-    // --- Fast deterministic Stage 3 French passphrase check (accent-forgiving!) ---
-    if (mission.stage === "stage3_airlock") {
-      if (matchesFrenchPassphrase(spoken, mission.stage3)) {
-        await this.completeStage3Escape("voice_phrase", spoken);
+    // --- Fast deterministic Stage 3 English override callsign check ---
+    if (mission.stage === "stage3_override") {
+      if (matchesOverrideCallsign(spoken, mission.stage3)) {
+        await this.completeStage3Escape("voice_callsign", spoken);
         return;
       }
     }
@@ -572,8 +572,8 @@ export class ConversationRelaySession {
         summary: `LLM error (${this.llm.providerName}): ${errMsg}`,
       });
       const recovery =
-        mission.activeSpeaker === "colette"
-          ? "Interférence détectée. Répétez le mot de passe, ou composez étoile neuf dièse."
+        mission.activeSpeaker === "iris"
+          ? "Signal interference detected. Repeat your two-word authorization callsign, or dial star nine pound."
           : "[panting] Static just cut you out—say that again fast!";
       this.send({ type: "text", token: recovery, last: true });
       this.resetSilenceTimer();
@@ -590,8 +590,8 @@ export class ConversationRelaySession {
     if (mission.stage === "stage2_hijack") {
       return `[chuckles] Still trying to fight the containment lock, Operator?`;
     }
-    if (mission.stage === "stage3_airlock") {
-      return `Sas en attente. Prononcez le mot français, ou composez étoile neuf dièse.`;
+    if (mission.stage === "stage3_override") {
+      return `IRIS Security Core standing by. Read your two-word override callsign aloud, or dial star nine pound.`;
     }
     return `[panting] Copy that, Operator—stay on the line with me!`;
   }
@@ -734,16 +734,16 @@ export class ConversationRelaySession {
       return;
     }
 
-    if (mission.stage === "stage3_airlock") {
+    if (mission.stage === "stage3_override") {
       if (cleaned === "*9" || cleaned === "9" || cleaned === "*9#") {
         await this.completeStage3Escape("dtmf_backup", "*9#");
         return;
       }
       this.playSfx("spark-error");
       this.speakDirect(
-        "colette",
-        "Code invalide. Dites le mot français ou composez étoile neuf dièse.",
-        "fr-FR",
+        "iris",
+        "Keypad code invalid. Speak the glowing two-word override callsign on your terminal, or dial star nine pound.",
+        "en-US",
       );
       return;
     }
@@ -812,18 +812,18 @@ export class ConversationRelaySession {
         return {
           ok: true,
           stopTurnAfterTool: true,
-          data: { status: "rerouted_to_french_airlock" },
+          data: { status: "rerouted_to_iris_override" },
         };
       }
 
-      case "verify_airlock_phrase": {
+      case "verify_override_callsign": {
         const phrase = String(args.phrase ?? "").trim();
-        if (matchesFrenchPassphrase(phrase, mission.stage3)) {
+        if (matchesOverrideCallsign(phrase, mission.stage3)) {
           await this.completeStage3Escape("voice_tool", phrase);
           return {
             ok: true,
             stopTurnAfterTool: true,
-            data: { status: "airlock_unlocked", escaped: true },
+            data: { status: "hatch_released", escaped: true },
           };
         }
         return this.recordStage3Mistake(phrase);
@@ -1053,33 +1053,33 @@ export class ConversationRelaySession {
 
     this.cancelInFlightGeneration();
     mission.stage3.hijackJammed = true;
-    mission.stage = "stage3_airlock";
-    mission.activeSpeaker = "colette";
-    mission.activeLanguage = "fr-FR";
+    mission.stage = "stage3_override";
+    mission.activeSpeaker = "iris";
+    mission.activeLanguage = "en-US";
     this.store.saveOperator(state);
     this.persistSessionSnapshot(mission);
 
     // 1. Radio frequency jump static SFX
     this.playSfx("hijack-static");
-    // 2. LIVE MID-CALL MULTILINGUAL VOICE SWITCH -> Colette (fr-FR)
-    this.sendVoiceConfig("colette", "fr-FR");
+    // 2. LIVE MID-CALL VOICE SWITCH -> IRIS Facility Security Core (en-US)
+    this.sendVoiceConfig("iris", "en-US");
 
-    const coletteLine = `Signal brouillé. Sas auxiliaire Schneider actif. Prononcez le mot de passe français sur votre terminal — ou composez étoile neuf dièse.`;
-    this.speakDirect("colette", coletteLine, "fr-FR");
+    const irisLine = `Carrier jammed. Director Vance locked out. IRIS Security Core online—state the glowing two-word override callsign on your terminal, or dial star nine pound.`;
+    this.speakDirect("iris", irisLine, "en-US");
 
     this.eventBus.emitOperatorState(this.getState());
     this.eventBus.emitTelemetry({
       callerKey: this.callerKey,
       sessionId: this.sessionId,
-      kind: "language_switch",
-      speakerId: "colette",
-      speakerName: VOICE_CAST.colette.name,
-      stage: "stage3_airlock",
-      summary: `Vance jammed (${via})! Live fr-FR switch to Colette · Schneider Airlock.`,
+      kind: "voice_switch",
+      speakerId: "iris",
+      speakerName: VOICE_CAST.iris.name,
+      stage: "stage3_override",
+      summary: `Vance jammed (${via})! Live voice swap to IRIS · Facility Security Core (en-US).`,
       meta: {
         via,
-        language: "fr-FR",
-        voiceId: this.config.voices.bySpeaker.colette,
+        language: "en-US",
+        voiceId: this.config.voices.bySpeaker.iris,
       },
     });
     this.resetSilenceTimer();
@@ -1099,9 +1099,9 @@ export class ConversationRelaySession {
     }
 
     this.speakDirect(
-      "colette",
-      `Mot de passe refusé. Lisez le mot français sur votre terminal — ou composez étoile neuf dièse.`,
-      "fr-FR",
+      "iris",
+      `Callsign rejected. Read the glowing two-word override callsign shown on your terminal—or dial star nine pound.`,
+      "en-US",
     );
     this.eventBus.emitOperatorState(this.getState());
     this.resetSilenceTimer();
@@ -1115,7 +1115,7 @@ export class ConversationRelaySession {
   private async completeStage3Escape(via: string, input: string): Promise<void> {
     const state = this.getState();
     const mission = state.activeMission;
-    if (mission.stage !== "stage3_airlock") return;
+    if (mission.stage !== "stage3_override") return;
 
     this.cancelInFlightGeneration();
 
@@ -1135,8 +1135,8 @@ export class ConversationRelaySession {
     this.store.saveOperator(state);
     this.persistSessionSnapshot(mission);
 
-    // 1. Colette confirms in French
-    this.speakDirect("colette", "Accès autorisé. Sas ouvert.", "fr-FR");
+    // 1. IRIS confirms voiceprint override
+    this.speakDirect("iris", "Voiceprint verified. Outer escape hatch releasing.", "en-US");
     // 2. Decompression whoosh + triumphant major chord SFX
     this.playSfx("airlock-open");
     // 3. LIVE MID-CALL VOICE SWITCH BACK TO SURVIVOR (en-US)
@@ -1283,7 +1283,7 @@ export class ConversationRelaySession {
       },
       session: {
         ttsLanguage: language,
-        transcriptionLanguage: language === "fr-FR" ? "fr-FR" : "multi",
+        transcriptionLanguage: "en-US",
       },
     };
     this.send(configMsg);
@@ -1408,8 +1408,8 @@ export class ConversationRelaySession {
         nudge = `Hello?! Sector ${m.stage2.sector}, digits ${spellDigitsNaturally(m.stage2.stampedDigits)}—punch the cipher code plus pound!`;
       } else if (m.stage === "stage2_hijack") {
         nudge = `[chuckles] Speechless, Operator? That countdown won't wait forever.`;
-      } else if (m.stage === "stage3_airlock") {
-        nudge = `Sas en attente. Prononcez le mot français, ou composez étoile neuf dièse.`;
+      } else if (m.stage === "stage3_override") {
+        nudge = `IRIS Security Core awaiting authorization. Speak your two-word override callsign, or dial star nine pound.`;
       }
       if (nudge) {
         this.speakDirect(m.activeSpeaker, nudge, m.activeLanguage);

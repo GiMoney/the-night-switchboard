@@ -136,9 +136,9 @@ export class MockLlmAdapter implements LlmAdapter {
       );
     }
 
-    if (request.stage === "stage3_airlock") {
-      toolCallsExecuted.push("verify_airlock_phrase");
-      const res = await request.executeTool("verify_airlock_phrase", { phrase: text });
+    if (request.stage === "stage3_override") {
+      toolCallsExecuted.push("verify_override_callsign");
+      const res = await request.executeTool("verify_override_callsign", { phrase: text });
       if (res.stopTurnAfterTool) {
         return {
           fullText: "",
@@ -149,7 +149,7 @@ export class MockLlmAdapter implements LlmAdapter {
         };
       }
       return streamOut(
-        "Mot de passe incorrect. Lisez le mot français sur votre terminal, ou composez étoile neuf dièse.",
+        "Authorization callsign not recognized. Read the glowing two-word override callsign on your terminal, or dial star nine pound.",
       );
     }
 

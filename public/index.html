@@ -44,6 +44,9 @@
 
       <div class="header-actions">
         <div class="carrier-pill" id="carrierPill">STANDBY · READY</div>
+        <button id="toggleGuideBtn" class="btn-ghost" type="button">
+          ? How to Play
+        </button>
         <button id="openJudgeDrawerBtn" class="btn-ghost" type="button">
           ⚙ Judge Tools
         </button>
@@ -52,6 +55,74 @@
 
     <!-- BANNER ALERTS (BARGE-IN SAVE / HIJACK / ERRORS) -->
     <div id="alertBanner" class="alert-banner hidden" role="status"></div>
+
+    <!-- FIRST-TIME 3-STEP QUICK BRIEFING (AUTO-HIDES ON CALL START, RE-OPENABLE ANYTIME) -->
+    <section id="quickGuide" class="quick-guide" aria-label="How to Play DEAD SIGNAL">
+      <div class="quick-guide-inner">
+        <div class="quick-guide-top">
+          <div>
+            <span class="eyebrow">HOW TO PLAY · 30-SECOND BRIEFING</span>
+            <h2 class="quick-guide-title">
+              They have the eyes. <span>You have the manual.</span>
+            </h2>
+          </div>
+          <div class="quick-guide-actions">
+            <button id="guideStartBtn" class="btn-guide-start" type="button">
+              ▶ Answer Incoming Signal
+            </button>
+            <button id="dismissGuideBtn" class="btn-ghost" type="button">
+              Hide Guide
+            </button>
+          </div>
+        </div>
+        <div class="guide-steps">
+          <div class="guide-step">
+            <div class="guide-num">1</div>
+            <div>
+              <strong>Answer &amp; Interrupt by Voice</strong>
+              <p>
+                Click <em>Answer Incoming Signal</em>. The survivor panics and grabs the
+                wrong wire—yell <strong>"Wait, stop!"</strong> mid-sentence, then tell
+                them the safe color from the glowing Breaker Table.
+              </p>
+            </div>
+          </div>
+          <div class="guide-step">
+            <div class="guide-num">2</div>
+            <div>
+              <strong>Follow the Glowing Panels</strong>
+              <p>
+                The terminal automatically highlights what to look at next: decode their
+                3 blast-door digits with the glowing cipher and punch
+                <strong>CODE + #</strong> on the keypad.
+              </p>
+            </div>
+          </div>
+          <div class="guide-step">
+            <div class="guide-num">3</div>
+            <div>
+              <strong>Jam Vance &amp; Speak Callsign</strong>
+              <p>
+                When Director Vance hijacks the call, smash the flashing
+                <strong>[ * ]</strong> key—then read the glowing 2-word
+                <strong>Override Callsign</strong> aloud to IRIS to pop the outer hatch!
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE "DO THIS NOW" OBJECTIVE DIRECTIVE BAR -->
+    <section id="objectiveBar" class="objective-bar mode-standby" aria-live="polite">
+      <div class="objective-inner">
+        <span class="objective-mode-pill" id="objectiveModePill">👆 CLICK TO START</span>
+        <div class="objective-copy">
+          <strong id="objectiveHeadline">Click ANSWER INCOMING SIGNAL below to pick up Maya's distress call.</strong>
+          <span id="objectiveDetail">Use your mic to talk naturally—the glowing panels will guide every step.</span>
+        </div>
+      </div>
+    </section>
 
     <!-- MAIN 2-COLUMN TERMINAL WORKSPACE -->
     <main class="terminal-grid">
@@ -105,7 +176,7 @@
           </div>
 
           <!-- Hero Call Action Bar -->
-          <div class="call-actions">
+          <div class="call-actions" id="callActionsWrap">
             <button id="primaryCallBtn" class="btn-call-primary" type="button">
               <span class="call-pulse"></span>
               <span id="primaryCallLabel">ANSWER INCOMING SIGNAL</span>
@@ -128,6 +199,7 @@
         <!-- Tactile DTMF Keypad + Live Radio Transcript Split -->
         <div class="lower-comms">
           <div class="keypad-card" id="keypadCard">
+            <div class="spotlight-tag hidden" id="keypadSpotlightTag">🔢 USE KEYPAD HERE</div>
             <div class="keypad-head">
               <span class="eyebrow">DTMF RELAY KEYPAD</span>
               <span class="keypad-lcd" id="keypadLcd">READY</span>
@@ -175,7 +247,8 @@
       </section>
 
       <!-- RIGHT COLUMN: ASYMMETRIC EMERGENCY OVERRIDE MANUAL -->
-      <section class="panel manual-panel">
+      <section class="panel manual-panel" id="manualPanel">
+        <div class="spotlight-tag hidden" id="manualSpotlightTag">👀 LOOK HERE</div>
         <div class="manual-header">
           <div>
             <span class="eyebrow">ASYMMETRIC OPERATOR MANUAL · EYES ONLY</span>
@@ -184,7 +257,7 @@
           <div class="stage-stepper" id="stageStepper">
             <div class="step-pill active" data-step="1"><span>1</span> BREAKER</div>
             <div class="step-pill" data-step="2"><span>2</span> DOOR</div>
-            <div class="step-pill" data-step="3"><span>3</span> AIRLOCK</div>
+            <div class="step-pill" data-step="3"><span>3</span> OVERRIDE</div>
           </div>
         </div>
 
@@ -197,16 +270,17 @@
             02 · DOOR CIPHER
           </button>
           <button class="manual-tab" data-tab="stage3" type="button">
-            03 · JAM &amp; FRENCH AIRLOCK
+            03 · JAM &amp; IRIS OVERRIDE
           </button>
         </div>
 
         <!-- TAB 01: BREAKER SCHEMATICS -->
         <div class="manual-pane active" id="pane-stage1">
+          <div id="heardStage1Chip" class="heard-clue-chip hidden"></div>
           <p class="manual-lead">
-            Ask the survivor for their <strong>voltage gauge</strong> and
-            <strong>signal pattern</strong>, then tell them by voice which colored
-            conduit to cut.
+            Listen for the survivor's <strong>voltage gauge</strong> and
+            <strong>signal pattern</strong>, match the row below, and
+            <strong>say the wire color aloud</strong> into your mic.
           </p>
           <div class="breaker-table" id="breakerTable"></div>
           <div class="pro-tip">
@@ -219,10 +293,12 @@
 
         <!-- TAB 02: BLAST DOOR CIPHER -->
         <div class="manual-pane" id="pane-stage2">
+          <div id="heardStage2Chip" class="heard-clue-chip hidden"></div>
           <p class="manual-lead">
             Listen for the <strong>Sector Letter (A, B, or C)</strong> and the
             <strong>3 stamped digits</strong> on the door plate. Transform the digits
-            below and punch them + <strong>#</strong> on the keypad (or read them aloud).
+            using the highlighted rule below, then punch them + <strong>#</strong> on
+            the glowing keypad (or read them aloud).
           </p>
           <div class="cipher-grid" id="cipherGrid"></div>
           <div class="pro-tip">
@@ -232,34 +308,35 @@
           </div>
         </div>
 
-        <!-- TAB 03: HIJACK COUNTERMEASURE & FRENCH AIRLOCK -->
+        <!-- TAB 03: HIJACK COUNTERMEASURE & IRIS VOICEPRINT OVERRIDE -->
         <div class="manual-pane" id="pane-stage3">
           <div class="hijack-box" id="hijackBox">
             <div class="hijack-badge">COUNTERMEASURE · SIGNAL HIJACK</div>
             <h3>IF DIRECTOR VANCE HIJACKS THE LINE</h3>
             <p>
               Smash <strong>[ * ]</strong> on the keypad — or say
-              <strong>"Jam signal / Reroute!"</strong> — to break his British carrier
-              override and route straight into the French Schneider airlock.
+              <strong>"Jam signal / Reroute!"</strong> — to lock out his British carrier
+              override and connect to the <strong>IRIS Security Core</strong>.
             </p>
           </div>
 
-          <div class="french-card" id="frenchCard">
-            <span class="eyebrow">ACTIVE SEED · SCHNEIDER FRENCH VOICEPRINT</span>
+          <div class="override-card" id="overrideCard">
+            <div class="spotlight-tag hidden" id="overrideSpotlightTag">🎙️ READ THIS CALLSIGN ALOUD</div>
+            <span class="eyebrow">ACTIVE SEED · IRIS VOICEPRINT OVERRIDE</span>
             <p class="manual-lead">
-              When Colette answers in French (<code>fr-FR</code>), speak this emergency
-              override word aloud:
+              When <strong>IRIS Security Core</strong> answers, speak this two-word
+              emergency callsign aloud into your mic:
             </p>
-            <div class="french-word-display">
-              <div class="french-word" id="frenchPassphrase">OUVRIR</div>
-              <div class="french-meta">
-                <span>Pronounce: <strong id="frenchPhonetic">oo-VREER</strong></span>
-                <span>Meaning: <strong id="frenchMeaning">OPEN</strong></span>
+            <div class="override-word-display">
+              <div class="override-word" id="overrideCallsign">OVERRIDE PHOENIX</div>
+              <div class="override-meta">
+                <span>Clearance: <strong id="overrideClearance">LEVEL-4 · FIREWALL</strong></span>
+                <span>Short form works too: <strong id="overrideKeyword">PHOENIX</strong></span>
               </div>
             </div>
-            <div class="french-backup">
+            <div class="override-backup">
               Noisy mic backup: dial <strong>*9#</strong> on your DTMF keypad to force
-              the auxiliary lock.
+              the outer escape hatch.
             </div>
           </div>
         </div>
@@ -385,7 +462,7 @@
             <input
               id="simTextInput"
               type="text"
-              placeholder="Type spoken command (e.g. 'Cut cobalt!', 'Ouvrir')"
+              placeholder="Type spoken command (e.g. 'Cut cobalt!', 'Override Phoenix')"
               disabled
             />
             <button id="simSendBtn" class="btn-secondary" type="submit" disabled>

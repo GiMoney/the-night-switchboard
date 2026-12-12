@@ -8,6 +8,7 @@
   let operatorState = null;
   let selectedScenarioId = "meridian";
   let lastDebriefMissionId = null;
+  let guideManuallyDismissed = false;
 
   // Twilio WebRTC Voice SDK state
   let twilioDevice = null;
@@ -126,7 +127,7 @@
     breakerTable.innerHTML = bootstrap.breakerRules
       .map(
         (r) => `
-      <div class="breaker-row">
+      <div class="breaker-row" data-voltage="${escapeHtml(r.voltage)}" data-pattern="${escapeHtml(r.pattern)}" data-wire="${escapeHtml(r.correctWire)}" title="Speak this color into your mic during Stage 1">
         <div class="voltage-tag">${escapeHtml(r.voltage)}<small>${escapeHtml(r.pattern)}</small></div>
         <div class="wire-badge ${escapeHtml(r.correctWire)}">CUT ${escapeHtml(r.correctWire)}</div>
         <div class="wire-note">${escapeHtml(r.manualHint)}</div>
@@ -134,11 +135,22 @@
       )
       .join("");
 
+    breakerTable.querySelectorAll(".breaker-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        const wire = (row.dataset.wire || "").toUpperCase();
+        showBanner(
+          `🎙️ Voice command! Speak into your mic: "Cut ${wire}!"`,
+          "amber",
+          4500,
+        );
+      });
+    });
+
     const cipherGrid = el("cipherGrid");
     cipherGrid.innerHTML = bootstrap.cipherRules
       .map(
         (c) => `
-      <div class="cipher-card">
+      <div class="cipher-card" data-sector="${escapeHtml(c.sector)}">
         <div class="cipher-card-head">
           <span class="cipher-card-title">${escapeHtml(c.title)}</span>
           <span class="cipher-example">${escapeHtml(c.exampleIn)} → ${escapeHtml(c.exampleOut)}</span>
@@ -147,6 +159,182 @@
       </div>`,
       )
       .join("");
+  }
+
+  function setGuideVisible(visible) {
+    el("quickGuide").classList.toggle("hidden", !visible);
+    el("toggleGuideBtn").textContent = visible ? "✕ Hide Guide" : "? How to Play";
+  }
+
+  function updateGuidanceAndSpotlights(state, scenario) {
+    const m = state.activeMission;
+    const isLive = Boolean(activeWebRtcCall || simConnected);
+    const survivorFirst = scenario.survivorName.split(" ")[0];
+
+    const objBar = el("objectiveBar");
+    const modePill = el("objectiveModePill");
+    const headline = el("objectiveHeadline");
+    const detail = el("objectiveDetail");
+
+    const manualPanel = el("manualPanel");
+    const manualTag = el("manualSpotlightTag");
+    const keypadCard = el("keypadCard");
+    const keypadTag = el("keypadSpotlightTag");
+    const overrideCard = el("overrideCard");
+    const overrideTag = el("overrideSpotlightTag");
+    const primaryBtn = el("primaryCallBtn");
+    const poundBtn = el("poundKeyBtn");
+    const heard1 = el("heardStage1Chip");
+    const heard2 = el("heardStage2Chip");
+
+    // Reset all spotlight & dim states cleanly
+    objBar.className = "objective-bar";
+    [manualPanel, keypadCard, overrideCard].forEach((node) => {
+      node.classList.remove(
+        "spotlight-emerald",
+        "spotlight-amber",
+        "spotlight-crimson",
+        "spotlight-cyan",
+        "dimmed-panel",
+      );
+    });
+    [manualTag, keypadTag, overrideTag].forEach((tag) => tag.classList.add("hidden"));
+    primaryBtn.classList.remove("beacon-start");
+    poundBtn.classList.remove("pulse-pound");
+    heard1.classList.add("hidden");
+    heard2.classList.add("hidden");
+
+    document.querySelectorAll(".breaker-row").forEach((r) => {
+      r.classList.remove("row-match", "row-dim");
+    });
+    document.querySelectorAll(".cipher-card").forEach((c) => {
+      c.classList.remove("card-match", "card-dim");
+    });
+
+    // Auto-collapse the 3-step intro guide once the call is live so the game fills the screen
+    if (isLive) {
+      setGuideVisible(false);
+    } else if (!guideManuallyDismissed && m.stage === "stage1_breaker" && (!state.transcript || state.transcript.length === 0)) {
+      setGuideVisible(true);
+    }
+
+    // 0. STANDBY (before call connects)
+    if (!isLive && m.stage !== "escaped" && m.stage !== "failed") {
+      objBar.classList.add("mode-standby");
+      modePill.textContent = "👆 STEP 1 · PICK UP";
+      headline.textContent = `Click the glowing ANSWER INCOMING SIGNAL button to pick up ${survivorFirst}'s distress call.`;
+      detail.textContent =
+        "Your mic connects directly to Twilio + ElevenLabs v4. The screen will highlight exactly where to look at every step.";
+      primaryBtn.classList.add("beacon-start");
+      keypadCard.classList.add("dimmed-panel");
+      manualPanel.classList.add("dimmed-panel");
+      return;
+    }
+
+    // 1. STAGE 1: BREAKER BOX (VOICE ONLY)
+    if (m.stage === "stage1_breaker") {
+      objBar.classList.add("mode-stage1");
+      modePill.textContent = "🎙️ STAGE 1/3 · SPEAK";
+      const hasHeard = Boolean(state.transcript && state.transcript.length > 0);
+      if (hasHeard) {
+        heard1.innerHTML = `<span>🎙️ HEARD FROM ${escapeHtml(survivorFirst.toUpperCase())}: <strong>${escapeHtml(m.stage1.voltage)} · ${escapeHtml(m.stage1.pattern)}</strong></span><span>Match glowing row → SPEAK color!</span>`;
+        heard1.classList.remove("hidden");
+
+        document.querySelectorAll(".breaker-row").forEach((row) => {
+          const matched =
+            row.dataset.voltage === m.stage1.voltage &&
+            row.dataset.pattern === m.stage1.pattern;
+          row.classList.add(matched ? "row-match" : "row-dim");
+        });
+      }
+
+      if (!m.stage1.bargeInSaved) {
+        headline.textContent = `Interrupt ${survivorFirst} ("WAIT—STOP!"), then look at the glowing row on the right and say "Cut [COLOR]".`;
+        detail.textContent =
+          "Speak naturally into your mic — you don't need the keypad yet.";
+      } else {
+        headline.textContent = `⚡ Barge-In Save! Now read the glowing Breaker row on the right and say "Cut [COLOR]" into your mic.`;
+        detail.textContent = `Matched reading: ${m.stage1.voltage} · ${m.stage1.pattern}.`;
+      }
+
+      manualPanel.classList.add("spotlight-amber");
+      manualTag.textContent = "👀 LOOK HERE · SPEAK WIRE COLOR";
+      manualTag.classList.remove("hidden");
+      keypadCard.classList.add("dimmed-panel");
+      return;
+    }
+
+    // 2. STAGE 2: BLAST DOOR CIPHER (MANUAL + KEYPAD)
+    if (m.stage === "stage2_door") {
+      objBar.classList.add("mode-stage2");
+      modePill.textContent = "🔢 STAGE 2/3 · KEYPAD";
+      const spacedDigits = m.stage2.stampedDigits.split("").join(" - ");
+      headline.textContent = `Apply Sector ${m.stage2.sector} to digits ${spacedDigits}, then punch the 3 transformed digits + # on the glowing keypad.`;
+      detail.textContent =
+        "Or just read your 3 transformed digits aloud into your mic!";
+
+      heard2.innerHTML = `<span>🎙️ HEARD: <strong>SECTOR ${escapeHtml(m.stage2.sector)} · DIGITS ${escapeHtml(spacedDigits)}</strong></span><span>Transform below → punch CODE + #!</span>`;
+      heard2.classList.remove("hidden");
+
+      document.querySelectorAll(".cipher-card").forEach((card) => {
+        card.classList.add(
+          card.dataset.sector === m.stage2.sector ? "card-match" : "card-dim",
+        );
+      });
+
+      manualPanel.classList.add("spotlight-amber");
+      manualTag.textContent = `👀 USE SECTOR ${m.stage2.sector} RULE`;
+      manualTag.classList.remove("hidden");
+      keypadCard.classList.add("spotlight-emerald");
+      keypadTag.textContent = "🔢 PUNCH 3 DIGITS + # HERE";
+      keypadTag.classList.remove("hidden");
+      poundBtn.classList.add("pulse-pound");
+      return;
+    }
+
+    // 2.5 DIRECTOR VANCE HIJACK!
+    if (m.stage === "stage2_hijack") {
+      objBar.classList.add("mode-hijack");
+      modePill.textContent = "⚠️ HIJACK · PRESS *";
+      headline.textContent =
+        "DIRECTOR VANCE HIJACKED YOUR LINE! Smash the flashing [ * JAM ] button on the keypad RIGHT NOW!";
+      detail.textContent =
+        "Or yell 'Jam signal / Reroute!' into your mic to break his carrier.";
+
+      keypadCard.classList.add("spotlight-crimson");
+      keypadTag.textContent = "⚠ SMASH [ * JAM ] NOW!";
+      keypadTag.classList.remove("hidden");
+      manualPanel.classList.add("dimmed-panel");
+      return;
+    }
+
+    // 3. STAGE 3: IRIS SECURITY CORE VOICEPRINT OVERRIDE
+    if (m.stage === "stage3_override") {
+      objBar.classList.add("mode-iris");
+      modePill.textContent = "🎙️ STAGE 3/3 · SPEAK CALLSIGN";
+      headline.textContent = `Speak the glowing callsign aloud into your mic: "${m.stage3.callsign}"`;
+      detail.textContent = `IRIS Security Core is listening in English (just saying "${m.stage3.keyword}" works too — or dial *9#).`;
+
+      overrideCard.classList.add("spotlight-cyan");
+      overrideTag.textContent = `🎙️ SAY "${m.stage3.callsign}" ALOUD`;
+      overrideTag.classList.remove("hidden");
+      keypadCard.classList.add("dimmed-panel");
+      return;
+    }
+
+    // ESCAPED / FAILED
+    if (m.stage === "escaped") {
+      objBar.classList.add("mode-stage2");
+      modePill.textContent = `🏆 RANK ${m.rank || "A"} · ESCAPED`;
+      headline.textContent = `${scenario.survivorName} made it out alive with ${formatClock(m.remainingSecAtEnd ?? 0)} remaining!`;
+      detail.textContent =
+        "Pick another sector above or click New Seed for a brand-new procedural escape.";
+    } else if (m.stage === "failed") {
+      objBar.classList.add("mode-hijack");
+      modePill.textContent = "✕ SIGNAL LOST";
+      headline.textContent = "Countdown hit 00:00 — click New Seed & Answer Incoming Signal to try again.";
+      detail.textContent = "Every call generates fresh procedural codes and override callsigns.";
+    }
   }
 
   function renderMissionSelector() {
@@ -177,7 +365,7 @@
     wrap.innerHTML = bootstrap.voiceCast
       .map((v) => {
         const shortName = v.name.split(" ")[0];
-        const tag = v.ttsLanguage === "en-GB" ? "UK" : v.ttsLanguage === "fr-FR" ? "FR" : "US";
+        const tag = v.ttsLanguage === "en-GB" ? "UK" : v.speakerId === "iris" ? "AI" : "US";
         return `<button class="audition-btn" data-speaker="${escapeHtml(v.speakerId)}" data-url="${escapeHtml(v.previewUrl)}" type="button" title="${escapeHtml(v.actorLabel)} — ${escapeHtml(v.vibe)}">▶ ${escapeHtml(shortName)} (${tag})</button>`;
       })
       .join("");
@@ -241,13 +429,13 @@
       "state-standby",
       "state-live",
       "state-hijacked",
-      "state-french",
+      "state-iris",
       "state-escaped",
     );
     if (m.stage === "stage2_hijack") {
       document.body.classList.add("state-hijacked");
-    } else if (m.stage === "stage3_airlock") {
-      document.body.classList.add("state-french", "state-live");
+    } else if (m.stage === "stage3_override") {
+      document.body.classList.add("state-iris", "state-live");
     } else if (m.stage === "escaped") {
       document.body.classList.add("state-escaped");
     } else if (activeWebRtcCall || simConnected) {
@@ -261,8 +449,8 @@
     el("sectorTag").textContent =
       m.stage === "stage2_hijack"
         ? "⚠ CARRIER HIJACKED · PRESS * TO JAM"
-        : m.stage === "stage3_airlock"
-          ? "FR-AUX · SCHNEIDER VOICEPRINT LOCK"
+        : m.stage === "stage3_override"
+          ? "IRIS CORE · VOICEPRINT AUTHORIZATION"
           : `${scenario.code} · ${scenario.hazard.toUpperCase()}`;
 
     el("activeSpeakerName").textContent = speaker.name;
@@ -273,8 +461,8 @@
     const carrierPill = el("carrierPill");
     if (m.stage === "stage2_hijack") {
       carrierPill.textContent = "⚠ HIJACKED · DIRECTOR VANCE (en-GB)";
-    } else if (m.stage === "stage3_airlock") {
-      carrierPill.textContent = "FR-AUX · COLETTE (fr-FR)";
+    } else if (m.stage === "stage3_override") {
+      carrierPill.textContent = "IRIS CORE · VOICEPRINT ACTIVE";
     } else if (m.stage === "escaped") {
       carrierPill.textContent = `ESCAPED · RANK ${m.rank || "A"}`;
     } else if (m.stage === "failed") {
@@ -313,7 +501,7 @@
         else if (m.stage === "stage2_door") stepEl.classList.add("active");
       } else if (n === 3) {
         if (m.stage3.solved) stepEl.classList.add("done");
-        else if (m.stage === "stage2_hijack" || m.stage === "stage3_airlock") {
+        else if (m.stage === "stage2_hijack" || m.stage === "stage3_override") {
           stepEl.classList.add("active");
         }
       }
@@ -323,22 +511,22 @@
       selectManualTab("stage1");
     } else if (m.stage === "stage2_door") {
       selectManualTab("stage2");
-    } else if (m.stage === "stage2_hijack" || m.stage === "stage3_airlock") {
+    } else if (m.stage === "stage2_hijack" || m.stage === "stage3_override") {
       selectManualTab("stage3");
     }
 
-    // Dynamic Stage 3 French passphrase on the manual
-    el("frenchPassphrase").textContent = m.stage3.passphrase;
-    el("frenchPhonetic").textContent = m.stage3.phonetic;
-    el("frenchMeaning").textContent = m.stage3.meaning;
+    // Dynamic Stage 3 IRIS Override Callsign on the manual
+    el("overrideCallsign").textContent = m.stage3.callsign;
+    el("overrideClearance").textContent = m.stage3.clearanceCode;
+    el("overrideKeyword").textContent = m.stage3.keyword;
 
     // Keypad contextual hint
     if (m.stage === "stage2_hijack") {
       el("keypadHint").innerHTML =
-        `<strong style="color:#fca5a5">SMASH [ * ] RIGHT NOW</strong> to jam Director Vance and route to the French Airlock!`;
-    } else if (m.stage === "stage3_airlock") {
+        `<strong style="color:#fca5a5">SMASH [ * ] RIGHT NOW</strong> to jam Director Vance and connect to IRIS!`;
+    } else if (m.stage === "stage3_override") {
       el("keypadHint").innerHTML =
-        `Speak <strong>${escapeHtml(m.stage3.passphrase)}</strong> (${escapeHtml(m.stage3.phonetic)}) aloud — or dial <strong>*9#</strong>!`;
+        `Speak <strong>${escapeHtml(m.stage3.callsign)}</strong> aloud — or dial <strong>*9#</strong>!`;
     } else if (m.stage === "stage2_door") {
       el("keypadHint").innerHTML =
         `Punch the <strong>3 transformed cipher digits + #</strong> (or read them aloud)!`;
@@ -363,8 +551,8 @@
           <p>
             Click <strong>ANSWER INCOMING SIGNAL</strong> to open a real Twilio Conversation
             Relay call. Listen for the voltage reading, interrupt before they cut the wrong
-            wire, punch the Sector cipher on your keypad, jam Director Vance, and speak French
-            to unseal the airlock.
+            wire, punch the Sector cipher on your keypad, jam Director Vance, and speak your
+            override callsign to IRIS to pop the outer hatch.
           </p>
         </div>`;
     } else {
@@ -397,6 +585,7 @@
       openDebriefModal(m, scenario);
     }
 
+    updateGuidanceAndSpotlights(state, scenario);
     updateCountdownClock();
   }
 
@@ -431,7 +620,7 @@
       ? `${scenario.survivorName.toUpperCase()} ESCAPED`
       : "LOCKDOWN SEALED";
     el("debriefSummary").textContent = escaped
-      ? `You guided ${scenario.survivorName} out of ${scenario.title} through live barge-in, DTMF override, Director Vance's hijack, and Colette's French voiceprint lock.`
+      ? `You guided ${scenario.survivorName} out of ${scenario.title} through live barge-in, DTMF override, Director Vance's hijack, and IRIS voiceprint clearance.`
       : `The countdown reached zero in ${scenario.title}. Every call generates fresh procedural codes — jump straight back in!`;
     el("debriefTime").textContent = formatClock(mission.remainingSecAtEnd ?? 0);
     el("debriefBarge").textContent = String(mission.bargeInSaves || 0);
@@ -801,6 +990,20 @@
   // --- Wire UI Controls ---
   function bindEvents() {
     el("primaryCallBtn").addEventListener("click", () => void togglePrimaryCall());
+    el("guideStartBtn").addEventListener("click", () => {
+      guideManuallyDismissed = true;
+      setGuideVisible(false);
+      void togglePrimaryCall();
+    });
+    el("dismissGuideBtn").addEventListener("click", () => {
+      guideManuallyDismissed = true;
+      setGuideVisible(false);
+    });
+    el("toggleGuideBtn").addEventListener("click", () => {
+      const currentlyHidden = el("quickGuide").classList.contains("hidden");
+      guideManuallyDismissed = !currentlyHidden;
+      setGuideVisible(currentlyHidden);
+    });
     el("muteMicBtn").addEventListener("click", toggleMute);
     el("newSeedBtn").addEventListener("click", () => void switchScenario(selectedScenarioId));
 
@@ -907,7 +1110,7 @@
     const pills = [
       `LLM: ${bootstrap.llm.provider} (${bootstrap.llm.model})`,
       `TTS: ${bootstrap.ttsProvider} v4`,
-      `STT: Deepgram nova-3-general (multi)`,
+      `STT: Deepgram nova-3-general (en-US)`,
       `WebRTC: ${bootstrap.twilio.webrtcConfigured ? "LIVE" : "Off"}`,
       `PSTN: ${bootstrap.twilio.pstnConfigured ? "LIVE" : "WebRTC Mode"}`,
     ];
