@@ -212,8 +212,9 @@ test("Full DEAD SIGNAL escape run: barge-in save -> wire cut -> DTMF blast door 
         (m) =>
           m.type === "config" &&
           String((m.language as { voice?: string } | undefined)?.voice || "").includes(
-            "O31r762Gb3WFygrEOGh0",
-          ),
+            "KoVIHoyLDrQyd4pGalbs",
+          ) &&
+          !("elevenlabsTextNormalization" in ((m.language as Record<string, unknown>) || {})),
       ),
     );
 

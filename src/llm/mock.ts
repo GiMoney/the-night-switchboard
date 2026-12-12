@@ -84,11 +84,11 @@ export class MockLlmAdapter implements LlmAdapter {
       }
       if (request.wasJustInterrupted) {
         return streamOut(
-          "[gasp] Whoa—hand off! You scared the life out of me! Okay, I'm not touching it—tell me which color wire to cut: red, cobalt, or amber?",
+          "[gasp] Whoa—hand off! You scared the life out of me! Okay, I'm not touching it—tell me which color wire to cut: red, blue, yellow, or green?",
         );
       }
       return streamOut(
-        "[panting] Check your breaker table! I'm staring at the red, cobalt, and amber wires right now—tell me which color to cut!",
+        "[panting] Check your breaker table! I'm staring at the red, blue, yellow, and green wires right now—tell me which color to cut!",
       );
     }
 

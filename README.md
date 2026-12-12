@@ -43,11 +43,11 @@ All 5 characters use verified `isHighQuality: true` actors from Twilio's officia
 
 | Character | Language | ElevenLabs v4 Voice | Role |
 |---|---|---|---|
-| **Maya Chen** | `en-US` | `dmWfLQZJq7wNPv9WmtiM-v4-0.42_0.85` (Emma) | Sector 04 Field Archivist |
-| **Devon Brooks** | `en-US` | `vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85` (Finn) | Tunnel 07 Transit Electrician |
-| **Chief Roy Hale** | `en-US` | `HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85` (Chuck) | Tower 09 Veteran Engineer |
-| **Director Alistair Vance** | `en-GB` | `goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85` (Edward) | Mid-Call Containment Hijacker |
-| **IRIS · Security Core** | `en-US` | `O31r762Gb3WFygrEOGh0-v4-0.55_0.85` (Victoire) | Facility Voiceprint Security AI |
+| **Maya Chen** | `en-US` | `dmWfLQZJq7wNPv9WmtiM-v4-0.38_0.85` (Emma) | Sector 04 Field Archivist |
+| **Devon Brooks** | `en-US` | `vBKc2FfBKJfcZNyEt1n6-v4-0.40_0.85` (Finn) | Tunnel 07 Transit Electrician |
+| **Chief Roy Hale** | `en-US` | `HIGUfNOdjuWQwwapnTRW-v4-0.45_0.85` (Chuck) | Tower 09 Veteran Engineer |
+| **Director Alistair Vance** | `en-GB` | `goT3UYdM9bhm0n2lmKQx-v4-0.45_0.85` (Edward) | Mid-Call Containment Hijacker |
+| **IRIS · Security Core** | `en-US` | `KoVIHoyLDrQyd4pGalbs-v4-0.52_0.85` (Autumn Veil) | Facility Voiceprint Security AI |
 
 ---
 

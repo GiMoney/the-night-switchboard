@@ -5,13 +5,13 @@ const TOOL_MAP: Record<string, ToolDefinition> = {
   cut_conduit: {
     name: "cut_conduit",
     description:
-      "Cut one of the three colored breaker wires (red, cobalt, or amber) ONLY after the Operator tells you which color to cut. The server verifies safety and triggers sound effects.",
+      "Cut one of the four colored breaker wires (red, blue, yellow, or green) ONLY after the Operator tells you which color to cut. The server verifies safety and triggers sound effects.",
     inputSchema: {
       type: "object",
       properties: {
         color: {
           type: "string",
-          enum: ["red", "cobalt", "amber"],
+          enum: ["red", "blue", "yellow", "green"],
           description: "The wire color instructed by the Operator.",
         },
       },

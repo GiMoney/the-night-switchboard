@@ -104,7 +104,7 @@ export interface LanguageConfigEntry {
   transcriptionProvider?: string;
   speechModel?: string;
   hints?: string;
-  elevenlabsTextNormalization?: "on" | "auto" | "off";
+  ttsTextNormalization?: "on" | "auto" | "off";
 }
 
 export interface SessionConfigSettings {

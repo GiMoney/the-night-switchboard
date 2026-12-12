@@ -532,7 +532,7 @@
         `Punch the <strong>3 transformed cipher digits + #</strong> (or read them aloud)!`;
     } else {
       el("keypadHint").innerHTML =
-        `Stage 1 is voice-only! Interrupt &amp; call out the safe wire color (Red, Cobalt, or Amber).`;
+        `Stage 1 is voice-only! Interrupt &amp; call out the safe wire color (Red, Blue, Yellow, or Green).`;
     }
 
     // Operator persistent SQLite record

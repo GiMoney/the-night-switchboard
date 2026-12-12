@@ -2,7 +2,7 @@ export type ScenarioId = "meridian" | "metro" | "beacon";
 
 export type SpeakerId = "maya" | "devon" | "hale" | "vance" | "iris";
 
-export type WireColor = "red" | "cobalt" | "amber";
+export type WireColor = "red" | "blue" | "yellow" | "green";
 
 export type CipherSector = "A" | "B" | "C";
 

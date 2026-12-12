@@ -410,16 +410,15 @@ export class ConversationRelaySession {
    */
   private detectUnambiguousWireCommand(spoken: string): WireColor | null {
     const lower = spoken.toLowerCase();
-    // Ignore if negated near a color or if multiple colors are mentioned ("don't cut red, cut cobalt" -> let LLM or explicit positive parse handle it!)
     const colorMatches = [
-      ...(lower.match(/\b(cobalt|blue)\b/g) ? (["cobalt"] as WireColor[]) : []),
-      ...(lower.match(/\b(amber|yellow|orange|gold)\b/g) ? (["amber"] as WireColor[]) : []),
+      ...(lower.match(/\b(blue|cobalt)\b/g) ? (["blue"] as WireColor[]) : []),
+      ...(lower.match(/\b(yellow|amber|orange|gold)\b/g) ? (["yellow"] as WireColor[]) : []),
+      ...(lower.match(/\b(green|emerald)\b/g) ? (["green"] as WireColor[]) : []),
       ...(lower.match(/\b(red|crimson)\b/g) ? (["red"] as WireColor[]) : []),
     ];
 
     if (colorMatches.length === 1) {
       const color = colorMatches[0];
-      // Make sure there's no negation warning ("don't", "not", "stop", "never", "no") before a single color
       if (/\b(don't|dont|do not|never|not|stop|wait|no)\b/.test(lower)) {
         return null;
       }
@@ -431,9 +430,9 @@ export class ConversationRelaySession {
       }
     }
 
-    // Handle classic barge-in correction: "don't cut red, cut cobalt!"
+    // Handle classic barge-in correction: "don't cut red, cut blue!"
     const positiveAfter = lower.match(
-      /\b(?:cut|snip|pull|grab|do|try|take|use)\s+(?:the\s+)?(cobalt|blue|amber|yellow|orange|red)\b/g,
+      /\b(?:cut|snip|pull|grab|do|try|take|use)\s+(?:the\s+)?(blue|cobalt|yellow|amber|green|emerald|red)\b/g,
     );
     if (positiveAfter && positiveAfter.length > 0) {
       const lastAction = positiveAfter[positiveAfter.length - 1];
@@ -475,8 +474,9 @@ export class ConversationRelaySession {
       if (tool.name === "cut_conduit") {
         const lower = lastSpoken.toLowerCase();
         const colorsMentioned = [
-          /\b(cobalt|blue)\b/.test(lower),
-          /\b(amber|yellow|orange|gold)\b/.test(lower),
+          /\b(blue|cobalt)\b/.test(lower),
+          /\b(yellow|amber|orange|gold)\b/.test(lower),
+          /\b(green|emerald)\b/.test(lower),
           /\b(red|crimson)\b/.test(lower),
         ].filter(Boolean).length;
         if (colorsMentioned === 0) return false;
@@ -598,7 +598,7 @@ export class ConversationRelaySession {
 
   private buildContextualFallbackLine(mission: ActiveMission): string {
     if (mission.stage === "stage1_breaker") {
-      return `[gasp] Hands off! Gauge reads ${mission.stage1.voltage.replace("V", "")} volts, ${mission.stage1.pattern.toLowerCase()}—red, cobalt, or amber, which wire do I cut?`;
+      return `[gasp] Hands off! Gauge reads ${mission.stage1.voltage.replace("V", "")} volts, ${mission.stage1.pattern.toLowerCase()}—red, blue, yellow, or green, which wire do I cut?`;
     }
     if (mission.stage === "stage2_door") {
       return `I'm at the keypad—Sector ${mission.stage2.sector}, digits ${spellDigitsNaturally(mission.stage2.stampedDigits)}. Punch the transformed code plus pound!`;
@@ -782,7 +782,7 @@ export class ConversationRelaySession {
     if (mission.stage === "stage1_breaker") {
       this.speakDirect(
         mission.activeSpeaker,
-        "Keypad's dead until aux power is back—tell me which wire to cut: red, cobalt, or amber!",
+        "Keypad's dead until aux power is back—tell me which wire to cut: red, blue, yellow, or green!",
         "en-US",
       );
     }
@@ -810,7 +810,7 @@ export class ConversationRelaySession {
       case "cut_conduit": {
         const color = normalizeWireColor(String(args.color ?? ""));
         if (!color) {
-          return { ok: false, data: { error: "Need red, cobalt, or amber." } };
+          return { ok: false, data: { error: "Need red, blue, yellow, or green." } };
         }
         return this.executeCutConduit(color);
       }
@@ -1294,17 +1294,14 @@ export class ConversationRelaySession {
     language: SupportedLanguageCode,
   ): void {
     const voice = this.config.voices.bySpeaker[speakerId];
+    // Twilio's WebSocket `config` message validates `language` strictly — do NOT
+    // pass TwiML-only `elevenlabsTextNormalization` here (causes atomic Error 64107).
     const configMsg: ConfigMessage = {
       type: "config",
       language: {
         code: language,
         ttsProvider: this.config.voices.provider,
         voice,
-        transcriptionProvider: "Deepgram",
-        speechModel: "nova-3-general",
-        ...(this.config.voices.provider === "ElevenLabs"
-          ? { elevenlabsTextNormalization: "off" as const }
-          : {}),
       },
       session: {
         ttsLanguage: language,

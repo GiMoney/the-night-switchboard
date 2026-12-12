@@ -38,8 +38,8 @@ Every call generates a brand-new procedural Mission Seed, guides first-time call
 
 - **0:00–0:15 (LIVE CALL HOOK — NO INTRO SLIDES!):**  
   Screen shows the dark, atmospheric **DEAD SIGNAL** Emergency Relay Terminal. Click **ANSWER INCOMING SIGNAL**. Within 3 seconds, **Maya Chen** (ElevenLabs v4) gasps over live Twilio WebRTC: *"[panting] Oh thank god someone picked up! I'm Maya, locked in Sub-Level 4—480 volts pulsing—I'm grabbing the red wire—"*  
-  You yell mid-sentence: **"WAIT! STOP! DON'T TOUCH RED—CUT COBALT!"**  
-  Show the green **`⚡ BARGE-IN SAVE!`** toast pop instantly, Maya gasping (`[gasp]`), cutting cobalt, and the crisp **power-up SFX** unlocking Stage 2!
+  You yell mid-sentence: **"WAIT! STOP! DON'T TOUCH RED—CUT BLUE!"**  
+  Show the green **`⚡ BARGE-IN SAVE!`** toast pop instantly, Maya gasping (`[gasp]`), cutting blue, and the crisp **power-up SFX** unlocking Stage 2!
 - **0:15–0:55 (STAGE 2 DTMF BLAST DOOR + DIRECTOR VANCE HIJACK):**  
   Maya reads *"Sector A, digits 4-7-2"*. Camera glances at the **Door Cipher Manual** (`+1 each digit → 583#`), you punch **`5 8 3 #`** on the keypad.  
   **BOOM** — heavy metallic blast door SFX → sudden **static crackle** → screen flashes **CRIMSON** → **Director Alistair Vance** (`en-GB` velvety British voice) hijacks the exact same call live!

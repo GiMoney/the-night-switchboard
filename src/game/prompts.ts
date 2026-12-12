@@ -60,11 +60,11 @@ export function buildOpeningGreeting(
   if (isOutboundCallback) {
     raw = `[panting] Operator, it's ${scenario.survivorName}—our line dropped! I'm still stuck in ${scenario.location}, meter says ${voltageSpoken}, and I'm reaching for the ${s1.temptedWrongWire} wire unless you stop me right now!`;
   } else if (mission.scenarioId === "metro") {
-    raw = `[panting] Oh thank god someone answered! ${returningHook}I'm Devon, trapped in Metro Tunnel 7 and river water is pouring over my boots. The breaker panel shows ${voltageSpoken}—red, cobalt, and amber wires. Screw it, I'm cutting the ${s1.temptedWrongWire} wire right now unless your manual says otherwise—`;
+    raw = `[panting] Oh thank god someone answered! ${returningHook}I'm Devon, trapped in Metro Tunnel 7 and river water is pouring over my boots. The breaker panel shows ${voltageSpoken}—red, blue, yellow, and green wires. Screw it, I'm cutting the ${s1.temptedWrongWire} wire right now unless your manual says otherwise—`;
   } else if (mission.scenarioId === "beacon") {
-    raw = `[clears throat] Operator! ${returningHook}Chief Roy Hale on Blackrock Tower 9. Lightning locked the storm shutters and the surge cabinet reads ${voltageSpoken}—red, cobalt, amber leads. Unless your schematic stops me, I'm snipping the ${s1.temptedWrongWire} wire right—`;
+    raw = `[clears throat] Operator! ${returningHook}Chief Roy Hale on Blackrock Tower 9. Lightning locked the storm shutters and the surge cabinet reads ${voltageSpoken}—red, blue, yellow, and green leads. Unless your schematic stops me, I'm snipping the ${s1.temptedWrongWire} wire right—`;
   } else {
-    raw = `[panting] Oh thank god someone picked up! ${returningHook}I'm Maya, locked inside Meridian Sub-Level 4 and the Halon gas timer just started. I popped the breaker—meter says ${voltageSpoken}, with red, cobalt, and amber wires. Wait, ${s1.temptedWrongWire}'s the cutoff, right? I'm grabbing the ${s1.temptedWrongWire} wire—`;
+    raw = `[panting] Oh thank god someone picked up! ${returningHook}I'm Maya, locked inside Meridian Sub-Level 4 and the Halon gas timer just started. I popped the breaker—meter says ${voltageSpoken}, with red, blue, yellow, and green wires. Wait, ${s1.temptedWrongWire}'s the cutoff, right? I'm grabbing the ${s1.temptedWrongWire} wire—`;
   }
 
   return sanitizeSpokenText(raw, deliveryTag);
@@ -131,10 +131,10 @@ ${interruptNote}`;
 WHAT YOU SEE RIGHT NOW:
 - ${scenario.stage1Context}
 - Voltage gauge reads: "${mission.stage1.voltage}, ${mission.stage1.pattern.toLowerCase()}".
-- Three conduits in front of you: RED, COBALT, and AMBER.
+- Four colored wires in front of you: RED, BLUE, YELLOW, and GREEN.
 - YOU DO NOT KNOW WHICH WIRE IS SAFE! Never guess the answer yourself—rely 100% on the Operator's manual.
-- If the Operator asks what you see, clearly state "${mission.stage1.voltage} ${mission.stage1.pattern.toLowerCase()}" and the three wires (red, cobalt, amber).
-- The INSTANT the Operator tells you which wire color to cut (red, cobalt, or amber), IMMEDIATELY call the tool \`cut_conduit\` with that color! Do not ask twice once they tell you a color.`;
+- If the Operator asks what you see, clearly state "${mission.stage1.voltage} ${mission.stage1.pattern.toLowerCase()}" and the four wires (red, blue, yellow, green).
+- The INSTANT the Operator tells you which wire color to cut (red, blue, yellow, or green), IMMEDIATELY call the tool \`cut_conduit\` with that color! Do not ask twice once they tell you a color.`;
   } else if (mission.stage === "stage2_door") {
     stageDirective = `CURRENT STAGE: 2 OF 3 — MAGNETIC BLAST DOOR KEYPAD
 WHAT YOU SEE RIGHT NOW:

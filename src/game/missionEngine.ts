@@ -30,30 +30,30 @@ export const BREAKER_RULES: BreakerRule[] = [
   {
     voltage: "120V",
     pattern: "SPARKING",
-    correctWire: "amber",
+    correctWire: "yellow",
     temptedWrongWire: "red",
-    manualHint: "Cut AMBER (grounding shunt). Never touch Red on live sparks.",
+    manualHint: "Cut YELLOW (grounding shunt). Never touch Red on live sparks.",
   },
   {
     voltage: "240V",
     pattern: "PULSING",
     correctWire: "red",
-    temptedWrongWire: "cobalt",
-    manualHint: "Cut RED (primary surge). Cobalt carries backup capacitor load.",
+    temptedWrongWire: "blue",
+    manualHint: "Cut RED (primary surge). Blue carries backup capacitor load.",
   },
   {
     voltage: "480V",
     pattern: "PULSING",
-    correctWire: "cobalt",
+    correctWire: "blue",
     temptedWrongWire: "red",
-    manualHint: "Cut COBALT (high-load bleed). Red triggers Halon/lock surge!",
+    manualHint: "Cut BLUE (high-load bleed). Red triggers Halon/lock surge!",
   },
   {
     voltage: "480V",
     pattern: "STEADY",
-    correctWire: "amber",
-    temptedWrongWire: "cobalt",
-    manualHint: "Cut AMBER (thermal decoupler). Cobalt stays latched under steady 480V.",
+    correctWire: "green",
+    temptedWrongWire: "yellow",
+    manualHint: "Cut GREEN (thermal decoupler). Yellow stays latched under steady 480V.",
   },
 ];
 
@@ -193,7 +193,7 @@ export function generateMission(
   const stage1: Stage1BreakerPuzzle = {
     voltage: breakerRule.voltage,
     pattern: breakerRule.pattern,
-    wiresPresent: ["red", "cobalt", "amber"],
+    wiresPresent: ["red", "blue", "yellow", "green"],
     temptedWrongWire: breakerRule.temptedWrongWire,
     correctWire: breakerRule.correctWire,
     solved: false,
@@ -264,8 +264,9 @@ export function computeEscapeRank(
 
 export function normalizeWireColor(raw: string): WireColor | null {
   const lower = raw.trim().toLowerCase();
-  if (/\b(cobalt|blue)\b/.test(lower)) return "cobalt";
-  if (/\b(amber|yellow|orange|gold)\b/.test(lower)) return "amber";
+  if (/\b(blue|cobalt)\b/.test(lower)) return "blue";
+  if (/\b(yellow|amber|orange|gold)\b/.test(lower)) return "yellow";
+  if (/\b(green|emerald)\b/.test(lower)) return "green";
   if (/\b(red|crimson)\b/.test(lower)) return "red";
   return null;
 }

@@ -14,8 +14,9 @@ test("missionEngine computes exact Sector A/B/C ciphers and English override cal
   assert.equal(computeExpectedDoorCode("268", "B"), "862");
   assert.equal(computeExpectedDoorCode("851", "C"), "051");
 
-  assert.equal(normalizeWireColor("cut the blue wire"), "cobalt");
-  assert.equal(normalizeWireColor("yellow conduit"), "amber");
+  assert.equal(normalizeWireColor("cut the blue wire"), "blue");
+  assert.equal(normalizeWireColor("yellow conduit"), "yellow");
+  assert.equal(normalizeWireColor("cut green"), "green");
   assert.equal(normalizeWireColor("red"), "red");
 
   assert.equal(extractSpokenThreeDigitCode("try five eight three"), "583");
