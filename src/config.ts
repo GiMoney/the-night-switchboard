@@ -50,11 +50,11 @@ export interface AppConfig {
  * without pitch drift.
  */
 const DEFAULT_ELEVENLABS_VOICES: Record<SpeakerId, string> = {
-  maya: "dmWfLQZJq7wNPv9WmtiM-v4-0.42_0.85", // Emma — Wry, gritty, warm young US hero
-  devon: "vBKc2FfBKJfcZNyEt1n6-v4-0.44_0.85", // Finn — Young, fast-talking natural US male
-  hale: "HIGUfNOdjuWQwwapnTRW-v4-0.50_0.85", // Chuck Miller — Deep, raspy weathered gravel
-  vance: "goT3UYdM9bhm0n2lmKQx-v4-0.52_0.85", // Edward — Dark, velvety British villain (en-GB)
-  iris: "O31r762Gb3WFygrEOGh0-v4-0.55_0.85", // Victoire — Sleek, calm Facility Security Core AI (en-US)
+  maya: "dmWfLQZJq7wNPv9WmtiM-v4-0.38_0.85", // Emma — Wry, gritty, expressive young US hero
+  devon: "vBKc2FfBKJfcZNyEt1n6-v4-0.40_0.85", // Finn — Young, fast-talking expressive US male
+  hale: "HIGUfNOdjuWQwwapnTRW-v4-0.45_0.85", // Chuck Miller — Deep, raspy weathered gravel
+  vance: "goT3UYdM9bhm0n2lmKQx-v4-0.45_0.85", // Edward — Dark, velvety British villain (en-GB)
+  iris: "O31r762Gb3WFygrEOGh0-v4-0.52_0.85", // Victoire — Sleek, calm Facility Security Core AI (en-US)
 };
 
 /** Verified Google Chirp3-HD fallback preset if TTS_PROVIDER=Google. */

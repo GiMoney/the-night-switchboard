@@ -3,7 +3,11 @@ import test from "node:test";
 import twilio from "twilio";
 import { loadConfig } from "../src/config.js";
 import { generateMission } from "../src/game/missionEngine.js";
-import { sanitizeSpokenText, StreamingTokenSanitizer } from "../src/llm/tokenSanitizer.js";
+import {
+  formatTextForTranscript,
+  sanitizeSpokenText,
+  StreamingTokenSanitizer,
+} from "../src/llm/tokenSanitizer.js";
 import {
   validateOutboundDestination,
   validateTwilioHttpRequest,
@@ -110,5 +114,31 @@ test("StreamingTokenSanitizer strips think/XML/markdown while preserving ElevenL
   assert.equal(
     sanitizeSpokenText("[slow, low voice] Impressive, Operator.</think>"),
     "[slow, low voice] Impressive, Operator.",
+  );
+});
+
+test("StreamingTokenSanitizer carries vocal delivery tags across every sentence without trailing tags", () => {
+  const s = new StreamingTokenSanitizer({ defaultDeliveryTag: "frantic, breathless" });
+  const chunks = [
+    "[gasp] Whoa—hand off! ",
+    "Wait... hold on. ",
+    "Meter says 240 volts, pulsing! ",
+    "Dr. Vance is listening. ",
+    "[whispering] Cut cobalt now! ",
+    "Hurry up!",
+  ];
+  const streamed = (chunks.map((c) => s.push(c)).join("") + s.flush())
+    .replace(/\s+/g, " ")
+    .trim();
+
+  assert.equal(
+    streamed,
+    "[gasp] [frantic, breathless] Whoa—hand off! [frantic, breathless] Wait... hold on. [frantic, breathless] Meter says 240 volts, pulsing! [frantic, breathless] Dr. Vance is listening. [whispering] Cut cobalt now! [whispering] Hurry up!",
+  );
+
+  // Subtitles displayed in the UI stay clean while preserving one-shot [gasp].
+  assert.equal(
+    formatTextForTranscript(streamed),
+    "[gasp] Whoa—hand off! Wait... hold on. Meter says 240 volts, pulsing! Dr. Vance is listening. Cut cobalt now! Hurry up!",
   );
 });

@@ -1,11 +1,46 @@
-import type { ActiveMission, OperatorState } from "../types/game.js";
+import { sanitizeSpokenText } from "../llm/tokenSanitizer.js";
+import type { ActiveMission, OperatorState, SpeakerId } from "../types/game.js";
 import { getRemainingSeconds, spellDigitsNaturally } from "./missionEngine.js";
 import { SCENARIOS, VOICE_CAST } from "./scenarios.js";
+
+/**
+ * Returns the sustained ElevenLabs v4 vocal delivery tag for the active actor and
+ * mission stage. Re-injected onto EVERY sentence by StreamingTokenSanitizer so voices
+ * never drop back into a flat neutral delivery after sentence 1.
+ */
+export function getDeliveryTagForState(
+  speakerId: SpeakerId,
+  mission: ActiveMission,
+): string {
+  if (speakerId === "vance") {
+    return "slow, low voice";
+  }
+  if (speakerId === "iris") {
+    return "calm, slowly";
+  }
+
+  if (mission.stage === "escaped") {
+    return speakerId === "hale" ? "relieved, warmly" : "excited, relieved";
+  }
+  if (mission.stage === "failed") {
+    return speakerId === "hale" ? "grim, slowly" : "desperate, breathless";
+  }
+  if (mission.stage === "stage2_door") {
+    return speakerId === "hale" ? "briskly, urgent" : "urgent, fast";
+  }
+
+  // Stage 1: live ticking hazard urgency
+  if (speakerId === "hale") return "tense, urgent";
+  if (speakerId === "devon") return "rushed, breathless";
+  return mission.panic >= 60 ? "frantic, breathless" : "urgent, breathless";
+}
 
 /**
  * Generates the opening line Twilio plays immediately when the call connects.
  * Crafted to hook the caller within 4 seconds AND naturally invite a real
  * barge-in interruption right as the survivor reaches for the wrong wire!
+ * Runs through sanitizeSpokenText with the actor's sustained delivery tag so
+ * EVERY sentence of the opening stays urgent and breathless.
  */
 export function buildOpeningGreeting(
   operator: OperatorState,
@@ -19,20 +54,20 @@ export function buildOpeningGreeting(
     operator.rescuesCompleted > 0
       ? `Wait—same operator signal?! You got me out last time with ${operator.bestRemainingSec} seconds to spare! `
       : "";
+  const deliveryTag = getDeliveryTagForState(mission.activeSpeaker, mission);
 
+  let raw: string;
   if (isOutboundCallback) {
-    return `[panting] Operator, it's ${scenario.survivorName}—our line dropped! I'm still stuck in ${scenario.location}, meter says ${voltageSpoken}, and I'm reaching for the ${s1.temptedWrongWire} wire unless you stop me right now!`;
+    raw = `[panting] Operator, it's ${scenario.survivorName}—our line dropped! I'm still stuck in ${scenario.location}, meter says ${voltageSpoken}, and I'm reaching for the ${s1.temptedWrongWire} wire unless you stop me right now!`;
+  } else if (mission.scenarioId === "metro") {
+    raw = `[panting] Oh thank god someone answered! ${returningHook}I'm Devon, trapped in Metro Tunnel 7 and river water is pouring over my boots. The breaker panel shows ${voltageSpoken}—red, cobalt, and amber wires. Screw it, I'm cutting the ${s1.temptedWrongWire} wire right now unless your manual says otherwise—`;
+  } else if (mission.scenarioId === "beacon") {
+    raw = `[clears throat] Operator! ${returningHook}Chief Roy Hale on Blackrock Tower 9. Lightning locked the storm shutters and the surge cabinet reads ${voltageSpoken}—red, cobalt, amber leads. Unless your schematic stops me, I'm snipping the ${s1.temptedWrongWire} wire right—`;
+  } else {
+    raw = `[panting] Oh thank god someone picked up! ${returningHook}I'm Maya, locked inside Meridian Sub-Level 4 and the Halon gas timer just started. I popped the breaker—meter says ${voltageSpoken}, with red, cobalt, and amber wires. Wait, ${s1.temptedWrongWire}'s the cutoff, right? I'm grabbing the ${s1.temptedWrongWire} wire—`;
   }
 
-  if (mission.scenarioId === "metro") {
-    return `[panting] Oh thank god someone answered! ${returningHook}I'm Devon, trapped in Metro Tunnel 7 and river water is pouring over my boots. The breaker panel shows ${voltageSpoken}—red, cobalt, and amber wires. Screw it, I'm cutting the ${s1.temptedWrongWire} wire right now unless your manual says otherwise—`;
-  }
-
-  if (mission.scenarioId === "beacon") {
-    return `[clears throat] Operator! ${returningHook}Chief Roy Hale on Blackrock Tower 9. Lightning locked the storm shutters and the surge cabinet reads ${voltageSpoken}—red, cobalt, amber leads. Unless your schematic stops me, I'm snipping the ${s1.temptedWrongWire} wire right—`;
-  }
-
-  return `[panting] Oh thank god someone picked up! ${returningHook}I'm Maya, locked inside Meridian Sub-Level 4 and the Halon gas timer just started. I popped the breaker—meter says ${voltageSpoken}, with red, cobalt, and amber wires. Wait, ${s1.temptedWrongWire}'s the cutoff, right? I'm grabbing the ${s1.temptedWrongWire} wire—`;
+  return sanitizeSpokenText(raw, deliveryTag);
 }
 
 /**

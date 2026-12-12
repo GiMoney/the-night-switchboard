@@ -11,9 +11,17 @@ import {
   normalizeWireColor,
   spellDigitsNaturally,
 } from "../game/missionEngine.js";
-import { buildActiveSystemPrompt, buildOpeningGreeting } from "../game/prompts.js";
+import {
+  buildActiveSystemPrompt,
+  buildOpeningGreeting,
+  getDeliveryTagForState,
+} from "../game/prompts.js";
 import { isValidScenario, SCENARIOS, VOICE_CAST } from "../game/scenarios.js";
-import { sanitizeSpokenText, StreamingTokenSanitizer } from "../llm/tokenSanitizer.js";
+import {
+  formatTextForTranscript,
+  sanitizeSpokenText,
+  StreamingTokenSanitizer,
+} from "../llm/tokenSanitizer.js";
 import { getToolsForStage } from "../llm/tools.js";
 import type { LlmAdapter, LlmMessage, ToolExecutionResult } from "../llm/types.js";
 import type { DeadSignalStore } from "../storage/store.js";
@@ -255,11 +263,11 @@ export class ConversationRelaySession {
       this.entryMode === "outbound-callback",
     );
 
-    // Record the opening line so the live radio log & LLM conversation history stay in sync.
+    // Record clean readable subtitles in transcript while Twilio speaks per-sentence tags.
     if (state.transcript.length === 0) {
       state = this.store.appendTurn(this.callerKey, {
         role: "assistant",
-        content: sanitizeSpokenText(openingGreeting),
+        content: formatTextForTranscript(openingGreeting),
         speakerId: mission.activeSpeaker,
         speakerName: VOICE_CAST[mission.activeSpeaker].name,
         stage: mission.stage,
@@ -488,9 +496,10 @@ export class ConversationRelaySession {
       }
       return true;
     });
-    const sanitizer = new StreamingTokenSanitizer();
     const speakerId = mission.activeSpeaker;
     const speakerName = VOICE_CAST[speakerId].name;
+    const deliveryTag = getDeliveryTagForState(speakerId, mission);
+    const sanitizer = new StreamingTokenSanitizer({ defaultDeliveryTag: deliveryTag });
 
     try {
       const result = await this.llm.streamReply({
@@ -526,17 +535,22 @@ export class ConversationRelaySession {
       let spokenText = this.inFlightAssistantText.trim();
       if (!result.stoppedByTool && !spokenText) {
         // Safety net if a reasoning model hits a stop token before emitting speech.
-        spokenText = this.buildContextualFallbackLine(mission);
+        spokenText = sanitizeSpokenText(
+          this.buildContextualFallbackLine(mission),
+          deliveryTag,
+        );
         this.inFlightAssistantText = spokenText;
         this.send({ type: "text", token: spokenText, last: true });
       } else if (!result.stoppedByTool) {
         this.send({ type: "text", token: "", last: true });
       }
-      if (spokenText && !this.inFlightCommitted) {
+
+      const displayText = formatTextForTranscript(spokenText);
+      if (displayText && !this.inFlightCommitted) {
         this.inFlightCommitted = true;
         const latest = this.store.appendTurn(this.callerKey, {
           role: "assistant",
-          content: spokenText,
+          content: displayText,
           speakerId,
           speakerName,
           stage: this.getState().activeMission.stage,
@@ -551,9 +565,9 @@ export class ConversationRelaySession {
           speakerId,
           speakerName,
           stage: latest.activeMission.stage,
-          summary: `${speakerName}: "${spokenText.slice(0, 120)}${spokenText.length > 120 ? "…" : ""}"`,
+          summary: `${speakerName}: "${displayText.slice(0, 120)}${displayText.length > 120 ? "…" : ""}"`,
           latencyMs: result.firstTokenLatencyMs ?? undefined,
-          meta: { tools: result.toolCallsExecuted },
+          meta: { tools: result.toolCallsExecuted, deliveryTag },
         });
       }
 
@@ -571,10 +585,12 @@ export class ConversationRelaySession {
         speakerName,
         summary: `LLM error (${this.llm.providerName}): ${errMsg}`,
       });
-      const recovery =
+      const recovery = sanitizeSpokenText(
         mission.activeSpeaker === "iris"
           ? "Signal interference detected. Repeat your two-word authorization callsign, or dial star nine pound."
-          : "[panting] Static just cut you out—say that again fast!";
+          : "[panting] Static just cut you out—say that again fast!",
+        deliveryTag,
+      );
       this.send({ type: "text", token: recovery, last: true });
       this.resetSilenceTimer();
     }
@@ -1136,7 +1152,12 @@ export class ConversationRelaySession {
     this.persistSessionSnapshot(mission);
 
     // 1. IRIS confirms voiceprint override
-    this.speakDirect("iris", "Voiceprint verified. Outer escape hatch releasing.", "en-US");
+    this.speakDirect(
+      "iris",
+      "Voiceprint verified. Outer escape hatch releasing.",
+      "en-US",
+      "calm, slowly",
+    );
     // 2. Decompression whoosh + triumphant major chord SFX
     this.playSfx("airlock-open");
     // 3. LIVE MID-CALL VOICE SWITCH BACK TO SURVIVOR (en-US)
@@ -1231,15 +1252,19 @@ export class ConversationRelaySession {
     speakerId: SpeakerId,
     text: string,
     language: SupportedLanguageCode,
+    overrideDeliveryTag?: string,
   ): void {
-    const clean = sanitizeSpokenText(text);
-    this.send({ type: "text", token: clean, last: true });
+    const mission = this.getState().activeMission;
+    const deliveryTag = overrideDeliveryTag ?? getDeliveryTagForState(speakerId, mission);
+    const ttsText = sanitizeSpokenText(text, deliveryTag);
+    const displayText = formatTextForTranscript(ttsText);
+    this.send({ type: "text", token: ttsText, last: true });
     const latest = this.store.appendTurn(this.callerKey, {
       role: "assistant",
-      content: clean,
+      content: displayText,
       speakerId,
       speakerName: VOICE_CAST[speakerId].name,
-      stage: this.getState().activeMission.stage,
+      stage: mission.stage,
       timestamp: new Date().toISOString(),
       language,
     });
