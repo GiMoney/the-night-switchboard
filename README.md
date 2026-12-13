@@ -1,11 +1,21 @@
 # DEAD SIGNAL
 
+![DEAD SIGNAL Cover](./docs/assets/cover.png)
+
 **An asymmetric co-op phone thriller (*Firewatch* × *Keep Talking and Nobody Explodes*) powered by Twilio Conversation Relay.**
 
 > **Live Demo (1-Click Browser WebRTC Voice Call — No Login Required):**  
 > **https://the-night-switchboard.onrender.com**
 >
 > *Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/) — Track 2: The Voice-First NPC · Open Source (MIT)*
+
+---
+
+## Live Guided Spotlight UI & Architecture
+
+| Live Stage 1 Barge-In Save & Guided Spotlight | Twilio Conversation Relay Architecture |
+|---|---|
+| ![DEAD SIGNAL Live Spotlight](./docs/assets/screenshot-live-spotlight.png) | ![DEAD SIGNAL Architecture](./docs/assets/architecture.png) |
 
 ---
 
