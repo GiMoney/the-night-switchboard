@@ -13,7 +13,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
-ENV DATABASE_PATH=/app/data/switchboard.db
+ENV DATABASE_PATH=/app/data/dead-signal.db
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -22,7 +22,8 @@ COPY --from=builder /app/dist ./dist
 COPY public ./public
 COPY LICENSE ./LICENSE
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data && chown -R node:node /app
+USER node
 
 EXPOSE 3000
 CMD ["node", "dist/index.js"]

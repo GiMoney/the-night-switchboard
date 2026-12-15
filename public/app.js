@@ -1,7 +1,24 @@
 (() => {
   "use strict";
 
-  const OPERATOR_KEY = "operator_web";
+  function getOrCreateOperatorKey() {
+    const storageKey = "deadsignal_operator_key_v1";
+    try {
+      const existing = window.localStorage.getItem(storageKey);
+      if (existing && /^[a-zA-Z0-9_-]{6,48}$/.test(existing)) return existing;
+      const rand =
+        window.crypto && typeof window.crypto.randomUUID === "function"
+          ? window.crypto.randomUUID().replace(/-/g, "").slice(0, 10)
+          : Math.random().toString(36).slice(2, 12);
+      const created = `op_${rand}`;
+      window.localStorage.setItem(storageKey, created);
+      return created;
+    } catch {
+      return `op_${Math.random().toString(36).slice(2, 12)}`;
+    }
+  }
+
+  const OPERATOR_KEY = getOrCreateOperatorKey();
   const el = (id) => document.getElementById(id);
 
   let bootstrap = null;
@@ -13,6 +30,7 @@
   // Twilio WebRTC Voice SDK state
   let twilioDevice = null;
   let activeWebRtcCall = null;
+  let isConnectingCall = false;
   let micMuted = false;
 
   // Judge Protocol Simulator WS state (no robotic browser speechSynthesis!)
@@ -113,7 +131,9 @@
   // --- Manual Tabs ---
   function selectManualTab(tabKey) {
     document.querySelectorAll(".manual-tab").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tabKey);
+      const active = btn.dataset.tab === tabKey;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
     });
     document.querySelectorAll(".manual-pane").forEach((pane) => {
       pane.classList.toggle("active", pane.id === `pane-${tabKey}`);
@@ -343,7 +363,7 @@
     container.innerHTML = bootstrap.scenarios
       .map(
         (s) => `
-      <button class="mission-pill ${s.id === selectedScenarioId ? "active" : ""}" data-scenario="${escapeHtml(s.id)}" type="button">
+      <button class="mission-pill ${s.id === selectedScenarioId ? "active" : ""}" data-scenario="${escapeHtml(s.id)}" aria-pressed="${s.id === selectedScenarioId ? "true" : "false"}" type="button">
         <span class="mission-pill-code">${escapeHtml(s.code)} · ${escapeHtml(s.hazard)}</span>
         <span class="mission-pill-title">${escapeHtml(s.title)}</span>
         <span class="mission-pill-sub">${escapeHtml(s.survivorName)} (${escapeHtml(s.survivorRole)})</span>
@@ -715,6 +735,7 @@
 
   async function togglePrimaryCall() {
     stopAudition();
+    if (isConnectingCall) return;
     if (activeWebRtcCall) {
       activeWebRtcCall.disconnect();
       return;
@@ -732,6 +753,8 @@
 
     if (simConnected) disconnectSimulator();
 
+    isConnectingCall = true;
+    el("primaryCallBtn").disabled = true;
     try {
       setVoiceActivity("sfx", "CONNECTING TWILIO CONVERSATION RELAY...");
       el("primaryCallLabel").textContent = "CONNECTING...";
@@ -789,6 +812,9 @@
       setVoiceActivity("idle", "UNABLE TO CONNECT VOICE CHANNEL");
       showBanner(err instanceof Error ? err.message : String(err), "crimson", 7000);
       updateCallButtonsUI();
+    } finally {
+      isConnectingCall = false;
+      el("primaryCallBtn").disabled = false;
     }
   }
 
@@ -835,19 +861,28 @@
       disconnectSimulator();
     }
     el("debriefModal").classList.add("hidden");
-    const res = await fetch("/api/mission/new", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callerKey: OPERATOR_KEY, scenarioId }),
-    });
-    const data = await res.json();
-    if (data.operatorState) {
-      lastDebriefMissionId = null;
-      renderOperatorState(data.operatorState);
+    try {
+      const res = await fetch("/api/mission/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callerKey: OPERATOR_KEY, scenarioId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.operatorState) {
+        lastDebriefMissionId = null;
+        renderOperatorState(data.operatorState);
+        showBanner(
+          `Loaded fresh procedural mission: ${data.operatorState.activeMission.seedCode}. Click ANSWER INCOMING SIGNAL!`,
+          "emerald",
+          4000,
+        );
+      }
+    } catch (err) {
       showBanner(
-        `Loaded fresh procedural mission: ${data.operatorState.activeMission.seedCode}. Click ANSWER INCOMING SIGNAL!`,
-        "emerald",
-        4000,
+        `Failed to load mission: ${err instanceof Error ? err.message : String(err)}`,
+        "crimson",
+        5000,
       );
     }
   }
@@ -964,22 +999,22 @@
       try {
         const next = JSON.parse(evt.data);
         renderOperatorState(next);
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error("DEAD SIGNAL SSE operator_state error:", err);
       }
     });
     es.addEventListener("leaderboard", (evt) => {
       try {
         renderLeaderboard(JSON.parse(evt.data));
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error("DEAD SIGNAL SSE leaderboard error:", err);
       }
     });
     es.addEventListener("telemetry", (evt) => {
       try {
         prependTelemetry(JSON.parse(evt.data));
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error("DEAD SIGNAL SSE telemetry error:", err);
       }
     });
     es.onerror = () => {
@@ -1015,8 +1050,17 @@
       btn.addEventListener("click", () => sendKeypadDigit(btn.dataset.digit));
     });
 
-    // Keyboard shortcuts for DTMF when not typing in an input
+    // Keyboard shortcuts: Escape closes modals/drawers; 0-9*# sends live DTMF
     window.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape") {
+        if (!el("judgeDrawer").classList.contains("hidden")) {
+          el("judgeDrawer").classList.add("hidden");
+        }
+        if (!el("debriefModal").classList.contains("hidden")) {
+          el("debriefModal").classList.add("hidden");
+        }
+        return;
+      }
       if (evt.target && ["INPUT", "TEXTAREA"].includes(evt.target.tagName)) return;
       if (/^[0-9*#]$/.test(evt.key) && (activeWebRtcCall || simConnected)) {
         sendKeypadDigit(evt.key);
@@ -1079,16 +1123,25 @@
     });
 
     el("wipeOperatorBtn").addEventListener("click", async () => {
-      const res = await fetch("/api/mission/wipe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callerKey: OPERATOR_KEY }),
-      });
-      const data = await res.json();
-      if (data.operatorState) {
-        lastDebriefMissionId = null;
-        renderOperatorState(data.operatorState);
-        showBanner("Operator stats reset cleanly.", "amber", 3000);
+      try {
+        const res = await fetch("/api/mission/wipe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callerKey: OPERATOR_KEY }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.operatorState) {
+          lastDebriefMissionId = null;
+          renderOperatorState(data.operatorState);
+          showBanner("Operator stats reset cleanly.", "amber", 3000);
+        }
+      } catch (err) {
+        showBanner(
+          `Reset failed: ${err instanceof Error ? err.message : String(err)}`,
+          "crimson",
+          5000,
+        );
       }
     });
   }
@@ -1098,6 +1151,7 @@
     bindEvents();
 
     const res = await fetch(`/api/bootstrap?callerKey=${encodeURIComponent(OPERATOR_KEY)}`);
+    if (!res.ok) throw new Error(`Bootstrap failed (HTTP ${res.status})`);
     bootstrap = await res.json();
 
     renderManualTables();

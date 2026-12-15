@@ -97,6 +97,9 @@ export class ConversationRelaySession {
   private mediaPlaying = false;
   private maxDurationTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  // Serializes state-mutating async handlers (setup, prompt, dtmf) so concurrent
+  // frames never race on SQLite state_json, while interrupt/info apply immediately.
+  private messageQueue: Promise<void> = Promise.resolve();
 
   constructor(deps: RelaySessionDeps) {
     this.ws = deps.ws;
@@ -108,7 +111,7 @@ export class ConversationRelaySession {
     this.silenceTimeoutMs = deps.silenceTimeoutMs ?? DEFAULT_SILENCE_TIMEOUT_MS;
 
     this.ws.on("message", (raw) => {
-      void this.onRawMessage(raw.toString());
+      this.onRawMessage(raw.toString());
     });
     this.ws.on("close", () => {
       this.cleanup();
@@ -123,12 +126,29 @@ export class ConversationRelaySession {
     });
   }
 
+  private enqueue(task: () => Promise<void> | void): void {
+    this.messageQueue = this.messageQueue
+      .then(async () => {
+        if (this.closed) return;
+        await task();
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.eventBus.emitTelemetry({
+          callerKey: this.callerKey || "unknown",
+          sessionId: this.sessionId || undefined,
+          kind: "error",
+          summary: `Session handler error: ${msg}`,
+        });
+      });
+  }
+
   private send(message: OutboundRelayMessage): void {
     if (this.closed || this.ws.readyState !== this.ws.OPEN) return;
     this.ws.send(JSON.stringify(message));
   }
 
-  private async onRawMessage(raw: string): Promise<void> {
+  private onRawMessage(raw: string): void {
     let msg: InboundRelayMessage;
     try {
       msg = JSON.parse(raw) as InboundRelayMessage;
@@ -144,16 +164,19 @@ export class ConversationRelaySession {
 
     switch (msg.type) {
       case "setup":
-        this.handleSetup(msg);
+        this.enqueue(() => this.handleSetup(msg));
         break;
       case "prompt":
-        await this.handlePrompt(msg);
+        if (msg.last !== false && (msg.voicePrompt ?? "").trim()) {
+          this.cancelInFlightGeneration();
+        }
+        this.enqueue(() => this.handlePrompt(msg));
         break;
       case "interrupt":
         this.handleInterrupt(msg);
         break;
       case "dtmf":
-        await this.handleDtmf(msg);
+        this.enqueue(() => this.handleDtmf(msg));
         break;
       case "info":
         this.handleInfo(msg);
@@ -734,7 +757,7 @@ export class ConversationRelaySession {
     this.dtmfTimer = setTimeout(() => {
       const code = this.dtmfBuffer;
       this.dtmfBuffer = "";
-      void this.processDtmfCode(code);
+      this.enqueue(() => this.processDtmfCode(code));
     }, DTMF_FLUSH_MS);
   }
 
@@ -849,6 +872,9 @@ export class ConversationRelaySession {
         const farewell =
           String(args.farewell ?? "").trim() ||
           "Copy that, Operator. Closing the emergency channel.";
+        if (this.sessionId) {
+          this.store.deleteSessionSnapshot(this.sessionId);
+        }
         this.send({
           type: "end",
           handoffData: JSON.stringify({
@@ -1197,7 +1223,14 @@ export class ConversationRelaySession {
         this.callerPhoneE164,
         `DEAD SIGNAL DEBRIEF — ${SCENARIOS[mission.scenarioId].survivorName} ESCAPED! Rank ${rank} | ${remainingSec}s left | Seed ${mission.seedCode}. Call back anytime to run the next sector.`,
         this.config,
-      ).catch(() => {});
+      ).catch((err) => {
+        this.eventBus.emitTelemetry({
+          callerKey: this.callerKey,
+          sessionId: this.sessionId,
+          kind: "error",
+          summary: `SMS debrief delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      });
     }
 
     this.resetSilenceTimer();
@@ -1443,6 +1476,9 @@ export class ConversationRelaySession {
     if (this.maxDurationTimer) clearTimeout(this.maxDurationTimer);
     this.maxDurationTimer = setTimeout(() => {
       if (this.closed) return;
+      if (this.sessionId) {
+        this.store.deleteSessionSnapshot(this.sessionId);
+      }
       this.send({
         type: "end",
         handoffData: JSON.stringify({

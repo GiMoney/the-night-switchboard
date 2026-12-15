@@ -316,6 +316,7 @@ export class DeadSignalStore {
   }
 
   saveSessionSnapshot(snapshot: ReconnectSessionSnapshot): void {
+    this.pruneStaleSessionSnapshots();
     this.db
       .prepare(
         `INSERT INTO active_sessions (
@@ -339,6 +340,14 @@ export class DeadSignalStore {
         snapshot.scenarioId,
         snapshot.updatedAt,
       );
+  }
+
+  pruneStaleSessionSnapshots(maxAgeMs = 60 * 60 * 1000): number {
+    const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
+    const res = this.db
+      .prepare("DELETE FROM active_sessions WHERE updated_at < ?")
+      .run(cutoff);
+    return Number(res.changes ?? 0);
   }
 
   getSessionSnapshot(sessionId: string): ReconnectSessionSnapshot | null {
@@ -378,25 +387,55 @@ export class DeadSignalStore {
 
   checkAndRecordOutboundRateLimit(
     destinationE164: string,
-    maxPerDay: number,
-  ): { allowed: boolean; usedInLast24h: number } {
+    maxPerNumberPerDay: number,
+    maxGlobalPerDay = 15,
+  ): {
+    allowed: boolean;
+    usedInLast24h: number;
+    globalUsedInLast24h: number;
+    reason?: "per_number" | "global";
+  } {
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const row = this.db
+    const perNumRow = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM outbound_rate_limits
          WHERE destination_e164 = ? AND created_at >= ?`,
       )
       .get(destinationE164, cutoff) as { cnt: number };
+    const globalRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM outbound_rate_limits
+         WHERE created_at >= ?`,
+      )
+      .get(cutoff) as { cnt: number };
 
-    const used = Number(row?.cnt ?? 0);
-    if (used >= maxPerDay) {
-      return { allowed: false, usedInLast24h: used };
+    const used = Number(perNumRow?.cnt ?? 0);
+    const globalUsed = Number(globalRow?.cnt ?? 0);
+    if (used >= maxPerNumberPerDay) {
+      return {
+        allowed: false,
+        usedInLast24h: used,
+        globalUsedInLast24h: globalUsed,
+        reason: "per_number",
+      };
+    }
+    if (globalUsed >= maxGlobalPerDay) {
+      return {
+        allowed: false,
+        usedInLast24h: used,
+        globalUsedInLast24h: globalUsed,
+        reason: "global",
+      };
     }
     this.db
       .prepare(
         "INSERT INTO outbound_rate_limits (destination_e164, created_at) VALUES (?, ?)",
       )
       .run(destinationE164, new Date().toISOString());
-    return { allowed: true, usedInLast24h: used + 1 };
+    return {
+      allowed: true,
+      usedInLast24h: used + 1,
+      globalUsedInLast24h: globalUsed + 1,
+    };
   }
 }

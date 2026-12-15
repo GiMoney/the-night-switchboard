@@ -340,3 +340,79 @@ test("applicationReconnect restores active voice/language and speaker-events pau
     store.close();
   }
 });
+
+test("Hardening: SSE requires callerKey, voice-token rate-limits per IP, global outbound cap & graceful snapshot cleanup", async () => {
+  const store = new DeadSignalStore(":memory:");
+  const config = loadConfig({
+    PORT: "0",
+    PUBLIC_BASE_URL: "http://localhost:0",
+    LLM_PROVIDER: "mock",
+    VALIDATE_TWILIO_SIGNATURE: "false",
+    ALLOW_LOCAL_SIMULATOR: "true",
+    TWILIO_ACCOUNT_SID: "AC00000000000000000000000000000000",
+    TWILIO_API_KEY_SID: "SK00000000000000000000000000000000",
+    TWILIO_API_KEY_SECRET: "test_secret_123456",
+    TWILIO_TWIML_APP_SID: "AP00000000000000000000000000000000",
+    MAX_VOICE_TOKENS_PER_IP_PER_HOUR: "2",
+  });
+  const server = createDeadSignalServer({
+    config,
+    store,
+    llm: new MockLlmAdapter(),
+    silenceTimeoutMs: 60_000,
+  });
+
+  await new Promise<void>((resolve) => server.httpServer.listen(0, resolve));
+  const port = (server.httpServer.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/ws/simulator`;
+
+  try {
+    // 1. /api/events without callerKey returns 400
+    assert.equal((await fetch(`${baseUrl}/api/events`)).status, 400);
+
+    // 2. /api/voice-token enforces per-IP hourly rate limit
+    const reqInit = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity: "op_judge_1" }),
+    };
+    assert.equal((await fetch(`${baseUrl}/api/voice-token`, reqInit)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/voice-token`, reqInit)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/voice-token`, reqInit)).status, 429);
+
+    // 3. Global 24h outbound rate limit cap
+    assert.equal(store.checkAndRecordOutboundRateLimit("+14155550111", 3, 2).allowed, true);
+    assert.equal(store.checkAndRecordOutboundRateLimit("+14155550112", 3, 2).allowed, true);
+    const blocked = store.checkAndRecordOutboundRateLimit("+14155550113", 3, 2);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.reason, "global");
+
+    // 4. Graceful end_call deletes reconnect snapshot
+    const { ws, received } = await openWs(wsUrl);
+    ws.send(
+      JSON.stringify({
+        type: "setup",
+        sessionId: "VX_END_CLEANUP",
+        callSid: "CA_END_1",
+        from: "op_cleanup",
+        to: "+10000000000",
+        customParameters: {
+          callerKey: "op_cleanup",
+          entryMode: "simulator",
+          scenarioId: "meridian",
+        },
+      }),
+    );
+    await waitFor(() => received.some((m) => m.type === "text" && m.last === true));
+    assert.ok(store.getSessionSnapshot("VX_END_CLEANUP"));
+
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "Goodbye, hang up!", last: true }));
+    await waitFor(() => received.some((m) => m.type === "end"));
+    assert.equal(store.getSessionSnapshot("VX_END_CLEANUP"), null);
+    ws.close();
+  } finally {
+    await server.close();
+    store.close();
+  }
+});
